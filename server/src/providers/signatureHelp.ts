@@ -171,10 +171,8 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 	if (parsed === undefined) {
 		return null;
 	}
+	// Without a server, ascot answers from the workspace alone.
 	const server = await getServerSpec(params.textDocument.uri);
-	if (!server) {
-		return null;
-	}
 	const settings = await getLanguageServerSettings(params.textDocument.uri);
 
 	if (params.context.triggerKind == SignatureHelpTriggerKind.Invoked) {
