@@ -6,20 +6,27 @@ import * as https from "https";
 import { client, getCookies, updateCookies } from "./extension";
 import { ServerSpec } from "../../common/out/types";
 
-// A document's text, fetched once for every reader until the connection or a password changes or an ObjectScript document is saved.
-// A minute at most, since nothing tells of an edit made elsewhere.
-const docs = new Map<string, { at: number; doc: Promise<AxiosResponse<any> | undefined> }>();
-export const forgetDocs = (): void => docs.clear();
-export function getDoc(name: string, server: ServerSpec, params?: AxiosRequestConfig["params"]) {
-	const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}/${name}?${JSON.stringify(params ?? null)}`;
-	let entry = docs.get(key);
-	if (!entry || Date.now() - entry.at > 60 * 1000) {
-		const doc = makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, params);
-		doc.then((resp) => resp || docs.delete(key)); // a failed request isn't kept
-		docs.set(key, (entry = { at: Date.now(), doc }));
+/** The last answer to GET /doc/ for each server document, shared by every reader for five seconds. */
+export const serverDocs = new (class {
+	private readonly map = new Map<string, Promise<AxiosResponse<any> | undefined>>();
+
+	/** A server document's text, or a 304 when the server still has the reader's `version`. */
+	async get(name: string, server: ServerSpec, params?: AxiosRequestConfig["params"], version?: string) {
+		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}/${name}?${JSON.stringify(params ?? null)}`;
+		let responseCache = this.map.get(key);
+		const response = responseCache && (await responseCache);
+		// A 304 has no text: it serves only a reader of its version, its ETag.
+		if (response && (response.status !== 304 || response.headers.etag === version)) {
+			return response;
+		} else {
+			const headers = version ? { "if-none-match": version } : undefined;
+			responseCache = makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, params, headers);
+			this.map.set(key, responseCache);
+			setTimeout(() => this.map.get(key) === responseCache && this.map.delete(key), 5000);
+			return responseCache;
+		}
 	}
-	return entry.doc;
-}
+})();
 
 /**
  * Send a REST request to an InterSystems server.
@@ -31,6 +38,7 @@ export function getDoc(name: string, server: ServerSpec, params?: AxiosRequestCo
  * @param data Optional request data. Usually passed for POST requests.
  * @param checksum Optional checksum. Only passed for SASchema requests.
  * @param params Optional URL parameters. Only passed for GET /doc/ requests.
+ * @param headers Optional request headers. With them, a 304 or 404 is the response, not a failure.
  */
 export async function makeRESTRequest(
 	method: "GET" | "POST" | "HEAD",
@@ -40,6 +48,7 @@ export async function makeRESTRequest(
 	data?: any,
 	checksum?: string,
 	params?: AxiosRequestConfig["params"],
+	headers?: Record<string, string>,
 ): Promise<AxiosResponse<any> | undefined> {
 	if (!server?.host || !server.active) {
 		// No server connection is configured or it's inactive
@@ -187,6 +196,7 @@ export async function makeRESTRequest(
 					httpsAgent,
 					params,
 					headers: {
+						...headers,
 						Cookie: cookies.join(" "),
 					},
 					validateStatus: function (status) {
@@ -200,6 +210,10 @@ export async function makeRESTRequest(
 						method: method,
 						url: url,
 						...server.credentials,
+						...(headers && {
+							headers: { ...headers, ...server.credentials?.headers },
+							validateStatus: (status) => status < 500,
+						}),
 						withCredentials: true,
 						httpsAgent,
 						params,

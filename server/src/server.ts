@@ -3,7 +3,9 @@ import * as path from "path";
 import {
 	DidChangeConfigurationNotification,
 	DidChangeWatchedFilesNotification,
+	FileChangeType,
 	TextDocumentSyncKind,
+	WatchKind,
 	CodeActionKind,
 } from "vscode-languageserver/node";
 import { URI } from "vscode-uri";
@@ -37,15 +39,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import {
-	checkEagerly,
-	openDoc,
-	closeDoc,
-	onConfigurationChanged,
-	refreshSettings,
-	refreshTrace,
-	setStartupScan,
-} from "./ascot";
+import { openDoc, closeDoc, closeLone, heldUnder, quickFixes, refreshSettings, setStartupScan } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -60,26 +54,19 @@ import { parseDocument, getLegend } from "./parse/parse";
 import { isolateEmbeddedLanguage, languageAtPosition } from "./providers/requestForwarding";
 
 connection.onInitialize((params) => {
-	// Not awaited: the server is usable at once, and only ascot-backed requests wait for the
-	// scan (see `filePathToWorkspace`).
 	setStartupScan(
 		(async () => {
 			try {
 				for (const folder of params.workspaceFolders ?? []) {
 					const folderURI = URI.parse(folder.uri);
 					if (folderURI.scheme !== "file") continue;
-					for (const file of await fs.promises.readdir(folderURI.fsPath, { recursive: true, withFileTypes: true })) {
-						if (!(file.isFile() && /\.(cls|mac|int|inc)$/i.test(file.name))) {
-							continue;
-						}
-						const filePath = path.join(file.parentPath, file.name);
-						const fileURI = URI.file(filePath).toString();
+					for (const filePath of await sourceFiles(folderURI.fsPath)) {
 						const fileString = await fs.promises.readFile(filePath, "utf-8");
-						await openDoc(fileURI, fileString, folder.uri);
+						await openDoc(URI.file(filePath).toString(), fileString, folder.uri);
 					}
 				}
 			} catch (rawError) {
-				// A failed scan must not reject the promise every request waits on.
+				// Every request waits on this promise, so it must not reject.
 				console.log(rawError);
 			}
 		})(),
@@ -136,17 +123,58 @@ connection.onInitialized(() => {
 	connection.client.register(DidChangeConfigurationNotification.type, {
 		section: ["intersystems.language-server", "intersystems.servers", "objectscript.conn"],
 	});
-	// An edit of a folder's ascot style file (at its default path) applies at once.
+	// VS Code matches a glob by case on a case-sensitive file system.
+	// A folder that comes or goes as a whole is reported without its files.
 	connection.client.register(DidChangeWatchedFilesNotification.type, {
-		watchers: [{ globPattern: "**/.ascot/style.json" }],
+		watchers: [
+			{ globPattern: "**/*.{[cC][lL][sS],[mM][aA][cC],[iI][nN][tT],[iI][nN][cC]}", kind: WatchKind.Change },
+			{ globPattern: "**/*", kind: WatchKind.Create | WatchKind.Delete },
+		],
 	});
-	refreshTrace();
-	refreshSettings().then(checkEagerly);
+	refreshSettings();
 });
 
-connection.onDidChangeWatchedFiles(async () => {
-	await refreshSettings();
-	connection.languages.diagnostics.refresh();
+const SOURCE = /\.(cls|mac|int|inc)$/i;
+
+async function sourceFiles(dir: string): Promise<string[]> {
+	try {
+		const entries = await fs.promises.readdir(dir, { recursive: true, withFileTypes: true });
+		return entries.filter((e) => e.isFile() && SOURCE.test(e.name)).map((e) => path.join(e.parentPath, e.name));
+	} catch {
+		return [];
+	}
+}
+
+// An open file is the editor's, also one opened during the read.
+async function reread(uri: string, deleted: boolean): Promise<string[]> {
+	const text = deleted ? undefined : await readWorkspaceFile(uri);
+	if (documents.get(uri)) return [];
+	return text === undefined ? closeDoc(uri) : openDoc(uri, text);
+}
+
+// In order: a file deleted in one batch and created in the next must end up read.
+let watched: Promise<void> = Promise.resolve();
+connection.onDidChangeWatchedFiles(({ changes }) => {
+	const batch = async () => {
+		let stale = false;
+		for (const { uri, type } of changes) {
+			if (!uri.startsWith("file:")) continue;
+			const affected: string[] = [];
+			if (type === FileChangeType.Deleted) {
+				for (const doc of heldUnder(uri)) affected.push(...(await reread(doc, true)));
+			} else if (SOURCE.test(uri)) {
+				affected.push(...(await reread(uri, false)));
+			} else if (type === FileChangeType.Created) {
+				for (const file of await sourceFiles(URI.parse(uri).fsPath)) {
+					affected.push(...(await reread(URI.file(file).toString(), false)));
+				}
+			}
+			// ascot names the document itself stale every time.
+			stale ||= affected.some((doc) => documents.get(doc));
+		}
+		if (stale) connection.languages.diagnostics.refresh();
+	};
+	return (watched = watched.then(batch, batch));
 });
 
 connection.onExit(() => {
@@ -158,7 +186,7 @@ connection.onDidChangeConfiguration(async () => {
 	languageServerSettings.clear();
 	serverSpecs.clear();
 	schemaCaches.clear();
-	await onConfigurationChanged();
+	await refreshSettings();
 
 	// Refresh the cached configuration settings for all open documents
 	// This is done here because it's more efficient to pack everything into one request to the client
@@ -170,9 +198,8 @@ connection.onDidChangeConfiguration(async () => {
 	);
 	configs.forEach((config, index) => languageServerSettings.set(uris[index], config));
 
-	// Update diagnostics and inlay hints for all open documents
+	// Update diagnostics for all open documents
 	connection.languages.diagnostics.refresh();
-	connection.languages.inlayHint.refresh();
 });
 
 documents.onDidClose(async (e) => {
@@ -180,24 +207,19 @@ documents.onDidClose(async (e) => {
 	tokenBuilders.delete(e.document.uri);
 	serverSpecs.delete(e.document.uri);
 	languageServerSettings.delete(e.document.uri);
-	// A close isn't a delete: other files still include or reference this one, so it stays in
-	// the ascot workspace at its on-disk content. Only a document with no file behind it goes.
-	const diskText = await readWorkspaceFile(e.document.uri);
-	if (diskText !== undefined) {
-		await openDoc(e.document.uri, diskText);
-	} else {
-		await closeDoc(e.document.uri);
-	}
-	// Pull-model diagnostics: ask the client to re-pull so the closed
-	// document's diagnostics are recomputed (and dropped from the workspace report).
-	connection.languages.diagnostics.refresh();
+	// Other files may still use a closed one, so ascot keeps it at its disk text.
+	if (await closeLone(e.document.uri)) return;
+	// The disk text may differ from the editor's and stale an open document.
+	const affected = await reread(e.document.uri, false);
+	if (affected.some((doc) => documents.get(doc))) connection.languages.diagnostics.refresh();
 });
 
-/** The on-disk text of a `file:` document, or `undefined` if there is no such file. */
+// A link counts as no file, as in the startup scan.
 async function readWorkspaceFile(docURI: string): Promise<string | undefined> {
 	const uri = URI.parse(docURI);
 	if (uri.scheme !== "file") return undefined;
 	try {
+		if (!(await fs.promises.lstat(uri.fsPath)).isFile()) return undefined;
 		return await fs.promises.readFile(uri.fsPath, "utf-8");
 	} catch {
 		return undefined;
@@ -219,8 +241,7 @@ documents.onDidChangeContent(async (change) => {
 		).compressedlinearray,
 	);
 	const affected = await openDoc(change.document.uri, change.document.getText());
-	// Pull-model diagnostics without inter-file dependencies: other documents this edit
-	// invalidated (its includers, callers) are only re-pulled if we ask.
+	// The client pulls again only the edited document unless asked.
 	if (affected.some((uri) => uri !== change.document.uri)) {
 		connection.languages.diagnostics.refresh();
 	}
@@ -268,13 +289,14 @@ connection.onNotification("intersystems/server/passwordChange", (serverName: str
 	}
 });
 
-connection.onNotification("intersystems/server/connectionChange", async () => {
+connection.onNotification("intersystems/server/connectionChange", () => {
 	// Clear all cached server connection info
 	serverSpecs.clear();
 	schemaCaches.clear();
-	await onConfigurationChanged();
-	connection.languages.diagnostics.refresh();
+	refreshSettings();
 });
+
+connection.onNotification("intersystems/editor/indentUnitChange", refreshSettings);
 
 connection.onDocumentSymbol(onDocumentSymbol);
 
@@ -306,7 +328,16 @@ connection.onRequest("intersystems/refactor/addImportPackage", addImportPackage)
 
 connection.onRequest("intersystems/refactor/addMethod", addMethod);
 
-connection.onCodeAction(onCodeAction);
+// Upstream's handler returns early on a line whose braces don't pair, so ascot's fixes come first.
+connection.onCodeAction(async (params) => {
+	const { only, diagnostics } = params.context;
+	const fixes =
+		!Array.isArray(only) || only.includes(CodeActionKind.QuickFix)
+			? await quickFixes(params.textDocument.uri, params.range, diagnostics)
+			: [];
+	const rest = await onCodeAction(params);
+	return fixes.length ? [...fixes, ...(rest ?? [])] : rest;
+});
 
 connection.onCodeActionResolve(onCodeActionResolve);
 

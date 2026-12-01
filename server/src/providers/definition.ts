@@ -224,16 +224,10 @@ export async function onDefinition(params: TextDocumentPositionParams): Promise<
 	if (parsed === undefined) {
 		return null;
 	}
-	// ascot resolves what the REST lookups below can't (self-references, same-routine labels, workspace includes)
 	const ascotTarget = await getDefinition(params.textDocument.uri, params.position);
-	if (ascotTarget) {
-		return [
-			{
-				targetUri: ascotTarget.uri,
-				targetRange: ascotTarget.range,
-				targetSelectionRange: ascotTarget.range,
-			},
-		];
+	// A target without a place is a server class's member, located below.
+	if (ascotTarget && (ascotTarget.targetRange.end.line || ascotTarget.targetRange.end.character)) {
+		return [ascotTarget];
 	}
 	const server = await getServerSpec(params.textDocument.uri);
 	if (!server) {

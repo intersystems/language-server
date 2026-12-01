@@ -99,35 +99,23 @@
           "default": "off",
           "description": "Traces the communication between the language server and ascot."
         },
-        "intersystems.language-server.ascot.eagerCheckLimit": {
-          "type": "number",
-          "default": 1000,
-          "markdownDescription": "A workspace folder with at most this many ObjectScript documents has every one analyzed after startup, so Find All References and workspace symbols cover the whole folder; a larger folder's documents are analyzed as they are opened or asked about. `0` analyzes none ahead of time.",
-          "scope": "resource"
-        },
         "intersystems.language-server.ascot.diagnostics": {
+          "scope": "resource",
           "type": "string",
           "default": "",
-          "markdownDescription": "Which ascot diagnostics a workspace folder reports, in the syntax of `ascot analyze -d` ([Diagnostics Filter](https://github.com/intersystems-community/ascot#diagnostics-filter)): entries separated by spaces and applied in order, each `off`, `on` or a severity (`error`, `warning`, `information` or `hint`), a colon, and comma-separated targets, codes such as `A6826`, severities or `all` (for example `off:A6826`, `off:warning` or `off:all on:error`). Empty, the default, reports every diagnostic at its own severity.",
-          "scope": "resource"
-        },
-        "intersystems.language-server.ascot.inlayHints": {
-          "type": "boolean",
-          "default": true,
-          "description": "Whether ascot's inlay hints, the types of variables and call results, are shown in a workspace folder.",
-          "scope": "resource"
+          "markdownDescription": "Which `ascot` diagnostics a workspace folder reports, in the syntax of `ascot analyze -d` (e.g., `off:A6826`, `off:warning`, or `off:all on:error`)."
         },
         "intersystems.language-server.ascot.declarations": {
+          "scope": "resource",
           "type": "string",
           "default": "",
-          "markdownDescription": "The ascot declaration file of a workspace folder, a path relative to the folder (for example `.ascot/server.ascot.decls`): the IRIS classes, routines and include files its code is checked against first, as `ascot declare` writes them or as an [ascot release](https://github.com/intersystems-community/ascot/releases) carries them, gzipped or not; what the file lacks comes from the folder's server connection. Empty, the default, checks against the server connection alone, or without one against the declarations of the newest IRIS release bundled with the extension.",
-          "scope": "resource"
+          "markdownDescription": "The [`ascot` declaration file](https://github.com/intersystems-community/ascot#documents-on-iris-and-declaration-files) of a workspace folder (e.g., `.ascot/iris.ascot.decls`). External definitions are looked up in this file before reaching out to your IRIS server."
         },
         "intersystems.language-server.ascot.style": {
+          "scope": "resource",
           "type": "string",
           "default": "",
-          "markdownDescription": "The ascot style file of a workspace folder, a path relative to the folder (for example `.ascot/style.json`): the rules its code is checked against, in the format of ascot's [STYLE.md](https://github.com/intersystems-community/ascot/blob/main/STYLE.md). Empty, the default, checks no style.",
-          "scope": "resource"
+          "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) of a workspace folder (e.g., `.ascot/style.json`). Style diagnostics, Quick Fixes, and Format Document follow this file, and the extension's other formatting settings are ignored by `ascot`."
         },
         "intersystems.language-server.formatting.commands.case": {
           "scope": "resource",
@@ -138,7 +126,7 @@
             "word"
           ],
           "default": "word",
-          "description": "Controls the case that ObjectScript commands will be changed to during a document formatting request."
+          "markdownDescription": "Controls the case that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.formatting.commands.length": {
           "scope": "resource",
@@ -148,7 +136,7 @@
             "long"
           ],
           "default": "long",
-          "description": "Controls the length that ObjectScript commands will be changed to during a document formatting request."
+          "markdownDescription": "Controls the length that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.formatting.system.case": {
           "scope": "resource",
@@ -159,7 +147,7 @@
             "word"
           ],
           "default": "upper",
-          "description": "Controls the case that ObjectScript system functions and variables will be changed to during a document formatting request."
+          "markdownDescription": "Controls the case that ObjectScript system functions and variables will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.formatting.system.length": {
           "scope": "resource",
@@ -169,7 +157,7 @@
             "long"
           ],
           "default": "long",
-          "description": "Controls the length that ObjectScript system functions and variables will be changed to during a document formatting request."
+          "markdownDescription": "Controls the length that ObjectScript system functions and variables will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.hover.commands": {
           "scope": "window",
@@ -235,7 +223,7 @@
           "scope": "resource",
           "type": "boolean",
           "default": false,
-          "description": "Controls whether short class names will be expanded to include a package during a document formatting request."
+          "markdownDescription": "Controls whether short class names will be expanded to include a package during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.diagnostics.zutil": {
           "scope": "resource",

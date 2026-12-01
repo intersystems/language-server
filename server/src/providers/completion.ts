@@ -1363,7 +1363,6 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 					return null;
 				}
 
-				// As the queries below: everything on an instance, class methods (and parameters) on a class
 				const local = (await memberRows(doc.uri, membercontext.baseclass)).filter(
 					(row) =>
 						membercontext.context == "instance" ||
@@ -2535,7 +2534,6 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 	return result;
 }
 
-/** The workspace's classes starting with `prefix`, as rows of the class queries above. */
 async function classRows(uri: string, prefix: string, settings: LanguageServerConfiguration) {
 	const rows: { Name: string; Deprecated: boolean }[] = [];
 	for await (const [, cls] of getClasses(uri, prefix)) {
@@ -2546,7 +2544,7 @@ async function classRows(uri: string, prefix: string, settings: LanguageServerCo
 	return rows;
 }
 
-// The `MemberType` the member queries above give each kind of ascot member; kinds they don't list are left out
+// Kinds the member queries above don't list are left out.
 const MEMBER_TYPES: Partial<Record<MemberInfo["kind"]["tag"], string>> = {
 	method: "method",
 	"class-method": "method",
@@ -2556,11 +2554,8 @@ const MEMBER_TYPES: Partial<Record<MemberInfo["kind"]["tag"], string>> = {
 	parameter: "parameter",
 };
 
-/** The workspace's members of `cls`, inherited ones included, as rows of the member queries above. */
 async function memberRows(uri: string, cls: string) {
-	const members: MemberInfo[] = [];
-	for await (const [, mem] of getClassMembers(uri, cls)) members.push(mem);
-	return members.flatMap((mem) => {
+	return (await getClassMembers(uri, cls)).flatMap((mem) => {
 		const MemberType = MEMBER_TYPES[mem.kind.tag];
 		if (!MemberType) return [];
 		const val: { t?: string; collection?: string; normal?: { name: string }[]; variadic?: { name: string } } =
@@ -2579,7 +2574,6 @@ async function memberRows(uri: string, cls: string) {
 	});
 }
 
-/** `local` rows first, then the server's `rows` for the names `local` doesn't have. */
 function mergeRows<T extends { Name: string }>(local: T[], rows: unknown): T[] {
 	const names = new Set(local.map((row) => row.Name));
 	return local.concat(Array.isArray(rows) ? rows.filter((row) => !names.has(row.Name)) : []);

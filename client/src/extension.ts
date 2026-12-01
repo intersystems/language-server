@@ -25,7 +25,8 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { forgetDocs, getDoc, makeRESTRequest } from "./makeRESTRequest";
+import { indentUnit, INDENT_SETTINGS } from "./indentUnit";
+import { makeRESTRequest, serverDocs } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
@@ -173,7 +174,6 @@ export async function activate(context: ExtensionContext) {
 	// Send custom notifications when the connection or password changes
 	objectScriptApi.onDidChangeConnection()(() => {
 		resolvedServerSpecs.clear();
-		forgetDocs();
 		client.sendNotification("intersystems/server/connectionChange");
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
@@ -182,14 +182,9 @@ export async function activate(context: ExtensionContext) {
 		serverManagerApi = serverManagerExt.isActive ? serverManagerExt.exports : await serverManagerExt.activate();
 		serverManagerApi.onDidChangePassword()((serverName: string) => {
 			resolvedServerSpecs.deleteByServerName(serverName);
-			forgetDocs();
 			client.sendNotification("intersystems/server/passwordChange", serverName);
 		});
 	}
-	// A save may change the server's copy of the document, or import a local file over it.
-	context.subscriptions.push(
-		workspace.onDidSaveTextDocument((d) => d.languageId.startsWith("objectscript") && forgetDocs()),
-	);
 
 	// Resolve the ServerSpec for a document or workspace folder URI, prompting
 	// for a missing password via the Server Manager's authentication provider.
@@ -303,13 +298,35 @@ export async function activate(context: ExtensionContext) {
 				return uri.toString();
 			});
 		}),
+		client.onRequest("intersystems/server/getDoc", async (params) => {
+			const resp = await serverDocs.get(params.name, withCredentials(params.server), undefined, params.version);
+			if (resp?.status === 304 || (params.version && resp?.headers.etag === params.version)) {
+				return "unchanged";
+			} else if (resp?.status === 404 && resp.data?.result) {
+				// A 404 without Atelier's result is not about the document.
+				return "absent";
+			} else {
+				const { content, ts } = resp?.data?.result ?? {};
+				return Array.isArray(content) ? { content, ts: ts ?? "" } : undefined;
+			}
+		}),
+		client.onRequest(
+			"intersystems/editor/indentUnit",
+			(folder) =>
+				indentUnit((languageId) => workspace.getConfiguration("editor", { uri: Uri.parse(folder), languageId })) ??
+				null,
+		),
+		workspace.onDidChangeConfiguration((event) => {
+			if (INDENT_SETTINGS.some((setting) => event.affectsConfiguration(`editor.${setting}`))) {
+				client.sendNotification("intersystems/editor/indentUnitChange");
+			}
+		}),
 		client.onRequest("intersystems/server/makeRESTRequest", async (args) => {
 			// As of version 2.0.0, REST requests are made on the client side
-			const doc = args.method == "GET" && args.path.startsWith("/doc/");
 			const server = withCredentials(args.server);
 			return (
-				doc
-					? getDoc(args.path.slice("/doc/".length), server, args.params)
+				args.method == "GET" && args.path.startsWith("/doc/")
+					? serverDocs.get(args.path.slice("/doc/".length), server, args.params)
 					: makeRESTRequest(args.method, args.api, args.path, server, args.data, args.checksum, args.params)
 			).then((respdata) => {
 				if (respdata) {
@@ -340,7 +357,7 @@ export async function activate(context: ExtensionContext) {
 								.get<boolean>("multilineMethodArgs")
 								? { format: "udl-multiline" }
 								: undefined;
-						const resp = await getDoc(fileName, withCredentials(params.server), docParams);
+						const resp = await serverDocs.get(fileName, withCredentials(params.server), docParams);
 						return resp?.data?.result?.content || [];
 					} else {
 						// Read the contents of the file at uri
