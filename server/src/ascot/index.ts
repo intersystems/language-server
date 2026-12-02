@@ -17,10 +17,7 @@ export type { MemberInfo } from "@intersystems-community/ascot";
 
 // A client at a password prompt never answers which server a folder has.
 const SERVER_WAIT_MS = 5 * 1000;
-const RETRY_MS = 30 * 1000;
 const late = () => new Promise<"late">((resolve) => setTimeout(() => resolve("late"), SERVER_WAIT_MS));
-const connectionOf = (s: ServerSpec) => `${s.username}@${s.host}:${s.port}${s.pathPrefix}/${s.namespace}`;
-const silentSince = new Map<string, number>();
 
 // When a lookup throws, ascot takes the name on trust.
 class RestAtelier extends Atelier {
@@ -50,65 +47,38 @@ class RestAtelier extends Atelier {
 		return this.current;
 	}
 
-	// ascot asks the server at every call that reads a check, so a silent server is left alone for RETRY_MS.
-	private async answered<T>(server: ServerSpec, request: () => PromiseLike<T | null | undefined>): Promise<T> {
-		const at = connectionOf(server);
-		const silent = new Error("the server does not answer");
-		const since = silentSince.get(at);
-		if (since && Date.now() - since < RETRY_MS) throw silent;
-		const sent = Date.now();
-		const answer = Promise.resolve(request()).then(
-			(resp) => resp ?? undefined,
-			() => undefined,
-		);
-		// Only an answer within SERVER_WAIT_MS shows the server is back.
-		if (since) {
-			void answer.then((resp) => {
-				if (resp === undefined || Date.now() - sent >= SERVER_WAIT_MS) return;
-				silentSince.delete(at);
-				connection.languages.diagnostics.refresh();
-				connection.languages.inlayHint.refresh();
-			});
-		}
-		const first = since ? undefined : await Promise.race([answer, late()]);
-		if (first !== undefined && first !== "late") return first;
-		silentSince.set(at, Date.now());
-		throw silent;
-	}
-
 	async query(sql: string, params: string[]): Promise<string> {
-		const server = this.server();
-		const resp = await this.answered(server, () =>
-			makeRESTRequest("POST", 1, "/action/query", server, { query: sql, parameters: params }),
-		);
-		const rows = resp.data?.result?.content;
-		if (!Array.isArray(rows)) throw new Error(resp.data?.status?.summary || "the REST request failed");
+		const data = { query: sql, parameters: params };
+		const resp = await makeRESTRequest("POST", 1, "/action/query", this.server(), data);
+		const rows = resp?.data?.result?.content;
+		if (!Array.isArray(rows)) throw new Error(resp?.data?.status?.summary || "the REST request failed");
 		return JSON.stringify(rows);
 	}
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
-		const server = this.server();
 		// Headers even without a version: without them the client fails a 404 when it retries with the credentials.
 		const headers: Record<string, string> = version ? { "if-none-match": version } : {};
-		const resp = await this.answered(server, () =>
-			makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers),
+		const resp = await makeRESTRequest(
+			"GET",
+			1,
+			`/doc/${name}`,
+			this.server(),
+			undefined,
+			undefined,
+			undefined,
+			headers,
 		);
-		const { content, ts } = resp.data?.result ?? {};
-		if (resp.status === 304 || (version && ts === version)) {
+		const { content, ts } = resp?.data?.result ?? {};
+		if (resp?.status === 304 || (version && ts === version)) {
 			return { tag: "unchanged" };
-		} else if (resp.status === 404 && resp.data?.result) {
+		} else if (resp?.status === 404 && resp.data?.result) {
 			// A 404 without Atelier's result is not about the document.
 			return { tag: "absent" };
 		} else if (Array.isArray(content)) {
 			return { tag: "content", val: { text: content.join("\n"), version: ts ?? "" } };
 		} else {
-			throw new Error(resp.data?.status?.summary || "the REST request failed");
+			throw new Error(resp?.data?.status?.summary || "the REST request failed");
 		}
-	}
-
-	use(server: ServerSpec | undefined): void {
-		this.current = server;
-		if (server) silentSince.delete(connectionOf(server));
 	}
 
 	async docUri(name: string): Promise<string | undefined> {
@@ -223,8 +193,8 @@ function applySettings(folder: string): Promise<void> {
 			// ascot asks the sources in order: the declarations, then the server.
 			const server = await asked;
 			const declarationsFile = await settingFile(folder, "declarations");
-			f.atelier.use(server);
-			const at = server && connectionOf(server);
+			f.atelier.current = server;
+			const at = server && `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}`;
 			const bundled = "The folder is checked against the declarations bundled with the extension.";
 			await applyFile(declarationsFile, "declaration", bundled, async (file) => {
 				const key = [file, at].join("\n");
