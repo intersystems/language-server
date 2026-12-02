@@ -25,7 +25,7 @@ const serverDocs = new (class {
 		if (response && (response.status !== 304 || response.headers.etag === headers?.["if-none-match"])) {
 			return response;
 		} else {
-			responseCache = sendRESTRequest("GET", api, path, server, undefined, undefined, params, headers);
+			responseCache = makeRESTRequestInternal("GET", api, path, server, undefined, undefined, params, headers);
 			this.map.set(key, responseCache);
 			setTimeout(() => this.map.get(key) === responseCache && this.map.delete(key), 5000);
 			return responseCache;
@@ -55,14 +55,11 @@ export async function makeRESTRequest(
 	params?: AxiosRequestConfig["params"],
 	headers?: Record<string, string>,
 ): Promise<AxiosResponse<any> | undefined> {
-	if (method == "GET" && path.startsWith("/doc/")) {
-		return serverDocs.get(api, path, server, params, headers);
-	} else {
-		return sendRESTRequest(method, api, path, server, data, checksum, params, headers);
-	}
+	if (method == "GET" && path.startsWith("/doc/")) return serverDocs.get(api, path, server, params, headers);
+	return makeRESTRequestInternal(method, api, path, server, data, checksum, params, headers);
 }
 
-async function sendRESTRequest(
+async function makeRESTRequestInternal(
 	method: "GET" | "POST" | "HEAD",
 	api: number,
 	path: string,
