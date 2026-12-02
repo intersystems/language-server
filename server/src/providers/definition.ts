@@ -225,7 +225,7 @@ export async function onDefinition(params: TextDocumentPositionParams): Promise<
 		return null;
 	}
 	const ascotTarget = await getDefinition(params.textDocument.uri, params.position);
-	// A target without a place is a server class's member, located below.
+	// A target range ends at 0:0 if ascot knows the definition exists but not where; the server locates it below.
 	if (ascotTarget && (ascotTarget.targetRange.end.line || ascotTarget.targetRange.end.character)) {
 		return [ascotTarget];
 	}
