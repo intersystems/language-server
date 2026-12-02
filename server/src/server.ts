@@ -39,7 +39,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { openDoc, closeDoc, closeLone, heldUnder, quickFixes, refreshSettings, setStartupScan } from "./ascot";
+import { openDoc, closeDoc, closeLone, heldUnder, refreshSettings, setStartupScan } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -328,16 +328,7 @@ connection.onRequest("intersystems/refactor/addImportPackage", addImportPackage)
 
 connection.onRequest("intersystems/refactor/addMethod", addMethod);
 
-// Upstream's handler returns early on a line whose braces don't pair, so ascot's fixes come first.
-connection.onCodeAction(async (params) => {
-	const { only, diagnostics } = params.context;
-	const fixes =
-		!Array.isArray(only) || only.includes(CodeActionKind.QuickFix)
-			? await quickFixes(params.textDocument.uri, params.range, diagnostics)
-			: [];
-	const rest = await onCodeAction(params);
-	return fixes.length ? [...fixes, ...(rest ?? [])] : rest;
-});
+connection.onCodeAction(onCodeAction);
 
 connection.onCodeActionResolve(onCodeActionResolve);
 

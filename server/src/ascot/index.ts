@@ -13,7 +13,7 @@ import {
 	type Style,
 	type Workspace,
 } from "@intersystems-community/ascot";
-import { CodeAction, Diagnostic, SymbolInformation, TextEdit } from "vscode-languageserver";
+import { Diagnostic, SymbolInformation, TextEdit } from "vscode-languageserver";
 import { connection, documents } from "../utils/variables";
 import { getServerSpec, makeRESTRequest } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
@@ -379,19 +379,10 @@ export const getReferences = (uri: string, position: Position, includeDeclaratio
 export const getHover = (uri: string, position: Position) =>
 	withWorkspace<string | undefined>(uri, undefined, (w) => w.hover(uri, position));
 
-const SOURCE = "Ascot via InterSystems Language Server";
-const own = <T>(d: T) => ({ ...d, source: SOURCE });
-
 export const getDiagnostics = (uri: string) =>
-	withWorkspace(uri, [] as Diagnostic[], async (w) => (await w.diagnostics(uri)).map(own));
-
-// VS Code asks at each cursor move, with no diagnostics.
-export async function quickFixes(uri: string, range: Range, diagnostics: Diagnostic[]): Promise<CodeAction[]> {
-	if (!diagnostics.some((d) => d.source === SOURCE)) return [];
-	return withWorkspace(uri, [] as CodeAction[], async (w) =>
-		(await w.codeActions(uri, range)).map((a) => ({ ...a, diagnostics: a.diagnostics.map(own) })),
+	withWorkspace(uri, [] as Diagnostic[], async (w) =>
+		(await w.diagnostics(uri)).map((d) => ({ ...d, source: "Ascot via InterSystems Language Server" })),
 	);
-}
 
 export const getWorkspaceSymbol = (folder: string, query: string) =>
 	withWorkspace(folder, [] as SymbolInformation[], (w) => w.workspaceSymbol(query));
