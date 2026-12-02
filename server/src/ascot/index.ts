@@ -1,19 +1,11 @@
 import {
 	Atelier,
 	createWorkspace,
-	type ClassInfo,
 	type Doc,
 	type Env,
-	type InlayHint,
-	type Location,
-	type LocationLink,
-	type MemberInfo,
-	type Position,
-	type Range,
 	type Style,
 	type Workspace,
 } from "@intersystems-community/ascot";
-import { Diagnostic, SymbolInformation, TextEdit } from "vscode-languageserver";
 import { connection, documents } from "../utils/variables";
 import { getServerSpec, makeRESTRequest } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
@@ -127,9 +119,6 @@ class RestAtelier extends Atelier {
 }
 
 let tracing = false;
-// Megabytes of declaration bytes turned to JSON cost a gigabyte.
-const brief = (_: string, v: unknown) =>
-	Array.isArray(v) ? v.map((x) => (x instanceof Uint8Array ? `${x.byteLength} bytes` : x)) : v;
 const trace = (line: string): void => {
 	if (tracing) connection.console.log(`[ascot] ${line}`);
 };
@@ -140,7 +129,11 @@ function traced<T extends object>(target: T): T {
 			if (typeof value !== "function") return value;
 			return async (...args: unknown[]) => {
 				if (!tracing) return value.apply(target, args);
-				const call = `${String(prop)} ${JSON.stringify(args, brief)?.slice(0, 200)}`;
+				// Megabytes of declaration bytes turned to JSON cost a gigabyte.
+				const shown = JSON.stringify(args, (_, v) =>
+					Array.isArray(v) ? v.map((x) => (x instanceof Uint8Array ? `${x.byteLength} bytes` : x)) : v,
+				);
+				const call = `${String(prop)} ${shown?.slice(0, 200)}`;
 				try {
 					const result = await value.apply(target, args);
 					trace(`${call} => ${JSON.stringify(result)?.slice(0, 200)}`);
@@ -154,13 +147,6 @@ function traced<T extends object>(target: T): T {
 	});
 }
 
-// Requests wait for the startup scan: it discards the stale lists `open` returns.
-let scanned = Promise.resolve();
-
-export function setStartupScan(scan: Promise<void>): void {
-	scanned = scan;
-}
-
 async function settingFile(folder: string, setting: "style" | "declarations"): Promise<string | undefined> {
 	const section = `intersystems.language-server.ascot.${setting}`;
 	const file: unknown = await connection.workspace.getConfiguration({ scopeUri: folder, section });
@@ -171,13 +157,6 @@ async function settingFile(folder: string, setting: "style" | "declarations"): P
 }
 
 const warned = new Set<string>();
-function warn(file: string, what: string, error: unknown, instead: string): void {
-	if (warned.has(what + file)) return;
-	warned.add(what + file);
-	const reason = error instanceof Error ? error.message : error;
-	void connection.window.showWarningMessage(`ascot cannot read the ${what} file ${file}: ${reason}. ${instead}`);
-}
-
 async function applyFile(
 	file: string | undefined,
 	what: string,
@@ -189,33 +168,18 @@ async function applyFile(
 		if (file) warned.delete(what + file);
 	} catch (error) {
 		if (!file) throw error;
-		warn(file, what, error, instead);
+		if (!warned.has(what + file)) {
+			warned.add(what + file);
+			const reason = error instanceof Error ? error.message : error;
+			void connection.window.showWarningMessage(`ascot cannot read the ${what} file ${file}: ${reason}. ${instead}`);
+		}
 		await apply();
 	}
 }
 
-// ascot asks the sources in order: the declarations, then the server.
-async function applyEnv(folder: string, f: Folder, server: ServerSpec | undefined): Promise<void> {
-	const file = await settingFile(folder, "declarations");
-	f.atelier.use(server);
-	const at = server && connectionOf(server);
-	const bundled = "The folder is checked against the declarations bundled with the extension.";
-	await applyFile(file, "declaration", bundled, async (file) => {
-		const key = [file, at].join("\n");
-		if (f.env === key) return;
-		// Requests wait for the first sources, so those stale nothing.
-		const first = f.env === undefined;
-		const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
-		await (await f.workspace).setEnv([declarations, ...(server ? [traced(f.atelier)] : [])]);
-		f.env = key;
-		if (first) return;
-		connection.languages.diagnostics.refresh();
-		connection.languages.inlayHint.refresh();
-	});
-}
-
 interface Folder {
-	workspace: Promise<Workspace>;
+	// None where ascot could not start.
+	workspace: Promise<Workspace | undefined>;
 	atelier: RestAtelier;
 	// What the folder last applied, to skip an unchanged one.
 	env?: string;
@@ -239,57 +203,61 @@ export function refreshSettings(): Promise<void> {
 
 function applySettings(folder: string): Promise<void> {
 	// Asked before the queue, so the folders at one password prompt wait together.
-	const server = folders.get(folder)?.atelier.resolve();
+	const asked = folders.get(folder)?.atelier.resolve();
 	return (applied = applied.then(async () => {
 		const f = folders.get(folder);
-		if (!f) return;
+		const workspace = await f?.workspace;
+		if (!f || !workspace) return;
 		try {
-			await applyStyle(folder, f);
-			await applyEnv(folder, f, await server);
-			await applyDiagnostics(folder, f);
+			const styleFile = await settingFile(folder, "style");
+			// ascot indents the lines a fix adds by this where the style has no `indent.unit`.
+			const unit = styleFile && connection.sendRequest("intersystems/editor/indentUnit", folder).catch(() => null);
+			const indentUnit = (unit && (await Promise.race([unit, late().then(() => null)]))) || undefined;
+			await applyFile(styleFile, "style", "The folder is checked and formatted without a style.", async (file) => {
+				const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
+				const stale = await workspace.setStyle(style, indentUnit);
+				// The first run sets the style before the sources.
+				if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
+			});
+
+			// ascot asks the sources in order: the declarations, then the server.
+			const server = await asked;
+			const declarationsFile = await settingFile(folder, "declarations");
+			f.atelier.use(server);
+			const at = server && connectionOf(server);
+			const bundled = "The folder is checked against the declarations bundled with the extension.";
+			await applyFile(declarationsFile, "declaration", bundled, async (file) => {
+				const key = [file, at].join("\n");
+				if (f.env === key) return;
+				// Requests wait for the first sources, so those stale nothing.
+				const first = f.env === undefined;
+				const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
+				await workspace.setEnv([declarations, ...(server ? [traced(f.atelier)] : [])]);
+				f.env = key;
+				if (first) return;
+				connection.languages.diagnostics.refresh();
+				connection.languages.inlayHint.refresh();
+			});
+
+			const filter: unknown = await connection.workspace.getConfiguration({
+				scopeUri: folder,
+				section: "intersystems.language-server.ascot.diagnostics",
+			});
+			// Throws on a value ascot refuses.
+			await workspace.setDiagnostics([typeof filter === "string" ? filter : ""]);
 		} catch (error) {
-			if (!(error instanceof Unavailable)) connection.console.error(`[ascot] the settings of ${folder}: ${error}`);
+			connection.console.error(`[ascot] the settings of ${folder}: ${error}`);
 		}
 	}));
 }
 
-async function applyDiagnostics(folder: string, f: Folder): Promise<void> {
-	const setting: unknown = await connection.workspace.getConfiguration({
-		scopeUri: folder,
-		section: "intersystems.language-server.ascot.diagnostics",
-	});
-	// Throws on a value ascot refuses.
-	await (await f.workspace).setDiagnostics([typeof setting === "string" ? setting : ""]);
-}
-
-async function applyStyle(folder: string, f: Folder): Promise<void> {
-	const file = await settingFile(folder, "style");
-	const workspace = await f.workspace;
-	// ascot indents the lines a fix adds by this where the style has no `indent.unit`.
-	const asked = file && connection.sendRequest("intersystems/editor/indentUnit", folder).catch(() => null);
-	const unit = (asked && (await Promise.race([asked, late().then(() => null)]))) || undefined;
-	await applyFile(file, "style", "The folder is checked and formatted without a style.", async (file) => {
-		const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
-		const stale = await workspace.setStyle(style, unit);
-		// The first run sets the style before the sources.
-		if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
-	});
-}
-
-class Unavailable extends Error {}
-
-function workspaceOfFolder(folder: string): Promise<Workspace> {
+function workspaceOfFolder(folder: string): Promise<Workspace | undefined> {
 	let f = folders.get(folder);
 	if (!f) {
-		const workspace = createWorkspace().then(
-			(w) => traced(w),
-			(error) => {
-				connection.console.error(`[ascot] unavailable for ${folder}: ${error}`);
-				throw new Unavailable(String(error));
-			},
-		);
-		// An unhandled rejection ends the server.
-		workspace.catch(() => {});
+		const workspace = createWorkspace().then(traced, (error) => {
+			connection.console.error(`[ascot] unavailable for ${folder}: ${error}`);
+			return undefined;
+		});
 		f = { workspace, atelier: new RestAtelier(folder) };
 		folders.set(folder, f);
 		if (initialized) void applySettings(folder);
@@ -297,22 +265,26 @@ function workspaceOfFolder(folder: string): Promise<Workspace> {
 	return f.workspace;
 }
 
-async function folderOf(uri: string): Promise<string | undefined> {
-	const folders = await connection.workspace.getWorkspaceFolders();
-	const within = (f: string) => uri === f || uri.startsWith(f.endsWith("/") ? f : `${f}/`);
-	return folders?.find((f) => within(f.uri))?.uri;
+// Requests wait for the startup scan: it discards the stale lists `open` returns.
+let scanned = Promise.resolve();
+export function setStartupScan(scan: Promise<void>): void {
+	scanned = scan;
 }
 
-// A diff's old side is left out: alone, it would miss its folder's classes.
-const LONE = /^(file|untitled):.*\.(cls|mac|int|inc)$/i;
-
-async function workspaceOfDoc(uri: string): Promise<Workspace> {
+/** The ascot workspace of a document or folder, its settings applied; none where ascot has no workspace for it. */
+export async function workspaceOfDoc(uri: string): Promise<Workspace | undefined> {
 	await scanned;
-	const folder = await folderOf(uri);
-	if (!folder && !(documents.get(uri) && LONE.test(uri))) throw new Unavailable();
-	const workspace = await workspaceOfFolder(folder ?? uri);
-	await applied;
-	return workspace;
+	const open = await connection.workspace.getWorkspaceFolders();
+	const folder = open?.find((f) => uri === f.uri || uri.startsWith(f.uri.endsWith("/") ? f.uri : `${f.uri}/`))?.uri;
+	// Outside the folders, an open class, routine or include file is a workspace of its own.
+	// A diff's old side is not: alone, it would miss its folder's classes.
+	if (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri))) {
+		const workspace = await workspaceOfFolder(folder ?? uri);
+		await applied;
+		return workspace;
+	} else {
+		return undefined;
+	}
 }
 
 // A lone workspace holds about 30 MB with the bundled declarations.
@@ -322,7 +294,7 @@ export async function closeLone(uri: string): Promise<boolean> {
 	await (applied = applied.then(async () => {
 		// Reopened meanwhile.
 		if (documents.get(uri)) return;
-		const workspace = await folders.get(uri)?.workspace.catch(() => undefined);
+		const workspace = await folders.get(uri)?.workspace;
 		folders.delete(uri);
 		held.delete(uri);
 		// Rejects once ascot has trapped.
@@ -331,73 +303,29 @@ export async function closeLone(uri: string): Promise<boolean> {
 	return true;
 }
 
+const held = new Set<string>();
+export const heldUnder = (uri: string) =>
+	held.has(uri) ? [uri] : [...held].filter((doc) => doc.startsWith(uri + "/"));
+
 // The startup scan passes the folder: a document's own lookup of it waits for that scan.
 export async function openDoc(uri: string, text: string, folder?: string): Promise<string[]> {
 	held.add(uri);
 	try {
 		const workspace = await (folder ? workspaceOfFolder(folder) : workspaceOfDoc(uri));
-		return await workspace.open(uri, text);
+		return (await workspace?.open(uri, text)) ?? [];
 	} catch (error) {
-		if (!(error instanceof Unavailable)) console.log(error);
+		console.log(error);
 		return [];
 	}
 }
 
-async function withWorkspace<T>(uri: string, empty: T, fn: (workspace: Workspace) => Promise<T>): Promise<T> {
+export async function closeDoc(uri: string): Promise<string[]> {
+	held.delete(uri);
 	try {
-		return await fn(await workspaceOfDoc(uri));
+		const workspace = await workspaceOfDoc(uri);
+		return (await workspace?.close(uri)) ?? [];
 	} catch (error) {
-		if (!(error instanceof Unavailable)) console.log(error);
-		return empty;
+		console.log(error);
+		return [];
 	}
 }
-
-export const closeDoc = (uri: string) => {
-	held.delete(uri);
-	return withWorkspace(uri, [] as string[], (w) => w.close(uri));
-};
-
-const held = new Set<string>();
-export const heldUnder = (uri: string) =>
-	held.has(uri) ? [uri] : [...held].filter((doc) => doc.startsWith(uri + "/"));
-
-export const inlayHint = (uri: string, range: Range) =>
-	withWorkspace(uri, [] as InlayHint[], (w) => w.inlayHint(uri, range));
-
-// `undefined` where the folder has no style: the extension then formats.
-export async function format(uri: string): Promise<TextEdit[] | undefined> {
-	const folder = await folderOf(uri);
-	if (!folder || !(await settingFile(folder, "style"))) return undefined;
-	return withWorkspace<TextEdit[] | undefined>(uri, [], (w) => w.format(uri));
-}
-
-export const getDefinition = (uri: string, position: Position) =>
-	withWorkspace<LocationLink | undefined>(uri, undefined, (w) => w.definition(uri, position));
-
-export const getReferences = (uri: string, position: Position, includeDeclaration: boolean) =>
-	withWorkspace(uri, [] as Location[], (w) => w.references(uri, position, includeDeclaration));
-
-export const getHover = (uri: string, position: Position) =>
-	withWorkspace<string | undefined>(uri, undefined, (w) => w.hover(uri, position));
-
-export const getDiagnostics = (uri: string) =>
-	withWorkspace(uri, [] as Diagnostic[], async (w) =>
-		(await w.diagnostics(uri)).map((d) => ({ ...d, source: "Ascot via InterSystems Language Server" })),
-	);
-
-export const getWorkspaceSymbol = (folder: string, query: string) =>
-	withWorkspace(folder, [] as SymbolInformation[], (w) => w.workspaceSymbol(query));
-
-export async function* getClasses(uri: string, prefix = ""): AsyncGenerator<[string, ClassInfo]> {
-	yield* await withWorkspace(uri, [] as [string, ClassInfo][], (w) => w.queryCls(prefix));
-}
-
-export const getClass = (uri: string, name: string) =>
-	withWorkspace<ClassInfo | undefined>(
-		uri,
-		undefined,
-		async (w) => (await w.queryCls(name)).find(([, c]) => c.name === name)?.[1],
-	);
-
-export const getClassMembers = (uri: string, cls: string, query = "") =>
-	withWorkspace(uri, [] as MemberInfo[], (w) => w.queryMem(cls, query));

@@ -38,7 +38,7 @@ import {
 	LanguageServerConfiguration,
 } from "../utils/types";
 import { documents, corePropertyParams, mppContinue } from "../utils/variables";
-import { getClass, getClassMembers, getClasses, MemberInfo } from "../ascot";
+import { workspaceOfDoc, MemberInfo } from "../ascot";
 import * as ld from "../utils/languageDefinitions";
 
 import structuredSystemVariables from "../documentation/structuredSystemVariables.json";
@@ -2536,7 +2536,8 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 
 async function classRows(uri: string, prefix: string, settings: LanguageServerConfiguration) {
 	const rows: { Name: string; Deprecated: boolean }[] = [];
-	for await (const [, cls] of getClasses(uri, prefix)) {
+	const workspace = await workspaceOfDoc(uri);
+	for (const [, cls] of (await workspace?.queryCls(prefix)) ?? []) {
 		if (settings.completion.showDeprecated || !cls.deprecated) {
 			rows.push({ Name: cls.name, Deprecated: cls.deprecated });
 		}
@@ -2555,7 +2556,8 @@ const MEMBER_TYPES: Partial<Record<MemberInfo["kind"]["tag"], string>> = {
 };
 
 async function memberRows(uri: string, cls: string) {
-	return (await getClassMembers(uri, cls)).flatMap((mem) => {
+	const workspace = await workspaceOfDoc(uri);
+	return ((await workspace?.queryMem(cls, "")) ?? []).flatMap((mem) => {
 		const MemberType = MEMBER_TYPES[mem.kind.tag];
 		if (!MemberType) return [];
 		const val: { t?: string; collection?: string; normal?: { name: string }[]; variadic?: { name: string } } =
@@ -2581,7 +2583,8 @@ function mergeRows<T extends { Name: string }>(local: T[], rows: unknown): T[] {
 
 export async function onCompletionResolve(item: CompletionItem): Promise<CompletionItem> {
 	if (Array.isArray(item.data) && item.data[0] === "class") {
-		const cls = await getClass(item.data[2], item.data[1]);
+		const workspace = await workspaceOfDoc(item.data[2]);
+		const cls = (await workspace?.queryCls(item.data[1]))?.find(([, c]) => c.name === item.data[1])?.[1];
 		if (cls) {
 			item.documentation = { kind: MarkupKind.Markdown, value: documaticHtmlToMarkdown(cls.doc) };
 			return item;

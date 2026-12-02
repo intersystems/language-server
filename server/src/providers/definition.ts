@@ -20,7 +20,7 @@ import {
 } from "../utils/functions";
 import { ServerSpec, QueryData, compressedline } from "../utils/types";
 import { documents, corePropertyParams, classMemberTypes, mppContinue } from "../utils/variables";
-import { getDefinition } from "../ascot";
+import { workspaceOfDoc } from "../ascot";
 import * as ld from "../utils/languageDefinitions";
 
 /**
@@ -224,7 +224,8 @@ export async function onDefinition(params: TextDocumentPositionParams): Promise<
 	if (parsed === undefined) {
 		return null;
 	}
-	const ascotTarget = await getDefinition(params.textDocument.uri, params.position);
+	const workspace = await workspaceOfDoc(params.textDocument.uri);
+	const ascotTarget = await workspace?.definition(params.textDocument.uri, params.position);
 	// A target range ends at 0:0 if ascot knows the definition exists but not where; the server locates it below.
 	if (ascotTarget && (ascotTarget.targetRange.end.line || ascotTarget.targetRange.end.character)) {
 		return [ascotTarget];
