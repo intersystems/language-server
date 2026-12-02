@@ -7,20 +7,25 @@ import { client, getCookies, updateCookies } from "./extension";
 import { ServerSpec } from "../../common/out/types";
 
 /** The last answer to GET /doc/ for each server document, shared by every reader for five seconds. */
-export const serverDocs = new (class {
+const serverDocs = new (class {
 	private readonly map = new Map<string, Promise<AxiosResponse<any> | undefined>>();
 
-	/** A server document's text, or a 304 when the server still has the reader's `version`. */
-	async get(name: string, server: ServerSpec, params?: AxiosRequestConfig["params"], version?: string) {
-		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}/${name}?${JSON.stringify(params ?? null)}`;
+	/** A server document's text, or a 304 when the server still has the version in the reader's `if-none-match`. */
+	async get(
+		api: number,
+		path: string,
+		server: ServerSpec,
+		params?: AxiosRequestConfig["params"],
+		headers?: Record<string, string>,
+	) {
+		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
 		let responseCache = this.map.get(key);
 		const response = responseCache && (await responseCache);
 		// A 304 has no text: it serves only a reader of its version, its ETag.
-		if (response && (response.status !== 304 || response.headers.etag === version)) {
+		if (response && (response.status !== 304 || response.headers.etag === headers?.["if-none-match"])) {
 			return response;
 		} else {
-			const headers = version ? { "if-none-match": version } : undefined;
-			responseCache = makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, params, headers);
+			responseCache = sendRESTRequest("GET", api, path, server, undefined, undefined, params, headers);
 			this.map.set(key, responseCache);
 			setTimeout(() => this.map.get(key) === responseCache && this.map.delete(key), 5000);
 			return responseCache;
@@ -41,6 +46,23 @@ export const serverDocs = new (class {
  * @param headers Optional request headers. With them, a 304 or 404 is the response, not a failure.
  */
 export async function makeRESTRequest(
+	method: "GET" | "POST" | "HEAD",
+	api: number,
+	path: string,
+	server: ServerSpec,
+	data?: any,
+	checksum?: string,
+	params?: AxiosRequestConfig["params"],
+	headers?: Record<string, string>,
+): Promise<AxiosResponse<any> | undefined> {
+	if (method == "GET" && path.startsWith("/doc/")) {
+		return serverDocs.get(api, path, server, params, headers);
+	} else {
+		return sendRESTRequest(method, api, path, server, data, checksum, params, headers);
+	}
+}
+
+async function sendRESTRequest(
 	method: "GET" | "POST" | "HEAD",
 	api: number,
 	path: string,

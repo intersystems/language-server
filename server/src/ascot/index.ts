@@ -96,11 +96,21 @@ class RestAtelier extends Atelier {
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
 		const server = this.server();
+		const headers = version ? { "if-none-match": version } : undefined;
 		const resp = await this.answered(server, () =>
-			connection.sendRequest("intersystems/server/getDoc", { name, server, version }),
+			makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers),
 		);
-		if (resp === "unchanged" || resp === "absent") return { tag: resp };
-		return { tag: "content", val: { text: resp.content.join("\n"), version: resp.ts } };
+		const { content, ts } = resp.data?.result ?? {};
+		if (resp.status === 304 || (version && ts === version)) {
+			return { tag: "unchanged" };
+		} else if (resp.status === 404 && resp.data?.result) {
+			// A 404 without Atelier's result is not about the document.
+			return { tag: "absent" };
+		} else if (Array.isArray(content)) {
+			return { tag: "content", val: { text: content.join("\n"), version: ts ?? "" } };
+		} else {
+			throw new Error(resp.data?.status?.summary || "the REST request failed");
+		}
 	}
 
 	use(server: ServerSpec | undefined): void {

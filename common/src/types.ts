@@ -25,26 +25,18 @@ export interface MakeRESTRequestParams {
 	data?: any;
 	checksum?: string;
 	params?: any;
+	headers?: Record<string, string>;
 }
 
 export interface MakeRESTRequestResult {
 	data: any;
+	status: number;
 }
 
 export interface GetTextParams {
 	uri: string;
 	server: ServerSpec;
 }
-
-/** `version` is the `ts` of ascot's held copy. */
-export interface GetDocParams {
-	name: string;
-	server: ServerSpec;
-	version?: string;
-}
-
-/** "unchanged" when the server still has `version`. */
-export type GetDocResult = { content: string[]; ts: string } | "unchanged" | "absent";
 
 export interface ProtocolMethods {
 	"intersystems/server/resolveFromUri": (_: string) => Promise<ServerSpec | undefined>;
@@ -53,7 +45,6 @@ export interface ProtocolMethods {
 	"intersystems/uri/forTypeHierarchyClasses": (_: string[]) => string[];
 	"intersystems/server/makeRESTRequest": (_: MakeRESTRequestParams) => Promise<MakeRESTRequestResult | undefined>;
 	"intersystems/uri/getText": (_: GetTextParams) => Promise<string[]>;
-	"intersystems/server/getDoc": (_: GetDocParams) => Promise<GetDocResult | undefined>;
 	/** null where the user set no indentation for ObjectScript. */
 	"intersystems/editor/indentUnit": (folder: string) => string | null;
 }

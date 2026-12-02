@@ -26,7 +26,7 @@ import {
 	setSelection,
 } from "./commands";
 import { indentUnit, INDENT_SETTINGS } from "./indentUnit";
-import { makeRESTRequest, serverDocs } from "./makeRESTRequest";
+import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
@@ -298,18 +298,6 @@ export async function activate(context: ExtensionContext) {
 				return uri.toString();
 			});
 		}),
-		client.onRequest("intersystems/server/getDoc", async (params) => {
-			const resp = await serverDocs.get(params.name, withCredentials(params.server), undefined, params.version);
-			if (resp?.status === 304 || (params.version && resp?.headers.etag === params.version)) {
-				return "unchanged";
-			} else if (resp?.status === 404 && resp.data?.result) {
-				// A 404 without Atelier's result is not about the document.
-				return "absent";
-			} else {
-				const { content, ts } = resp?.data?.result ?? {};
-				return Array.isArray(content) ? { content, ts: ts ?? "" } : undefined;
-			}
-		}),
 		client.onRequest(
 			"intersystems/editor/indentUnit",
 			(folder) =>
@@ -323,15 +311,19 @@ export async function activate(context: ExtensionContext) {
 		}),
 		client.onRequest("intersystems/server/makeRESTRequest", async (args) => {
 			// As of version 2.0.0, REST requests are made on the client side
-			const server = withCredentials(args.server);
-			return (
-				args.method == "GET" && args.path.startsWith("/doc/")
-					? serverDocs.get(args.path.slice("/doc/".length), server, args.params)
-					: makeRESTRequest(args.method, args.api, args.path, server, args.data, args.checksum, args.params)
+			return makeRESTRequest(
+				args.method,
+				args.api,
+				args.path,
+				withCredentials(args.server),
+				args.data,
+				args.checksum,
+				args.params,
+				args.headers,
 			).then((respdata) => {
 				if (respdata) {
 					// Can't return the entire AxiosResponse object because it's not JSON.stringify-able due to circularity
-					return { data: respdata.data };
+					return { data: respdata.data, status: respdata.status };
 				}
 			});
 		}),
@@ -357,7 +349,15 @@ export async function activate(context: ExtensionContext) {
 								.get<boolean>("multilineMethodArgs")
 								? { format: "udl-multiline" }
 								: undefined;
-						const resp = await serverDocs.get(fileName, withCredentials(params.server), docParams);
+						const resp = await makeRESTRequest(
+							"GET",
+							1,
+							`/doc/${fileName}`,
+							withCredentials(params.server),
+							undefined,
+							undefined,
+							docParams,
+						);
 						return resp?.data?.result?.content || [];
 					} else {
 						// Read the contents of the file at uri
