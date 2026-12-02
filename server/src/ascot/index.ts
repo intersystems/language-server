@@ -96,7 +96,8 @@ class RestAtelier extends Atelier {
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
 		const server = this.server();
-		const headers = version ? { "if-none-match": version } : undefined;
+		// Headers even without a version: without them the client fails a 404 when it retries with the credentials.
+		const headers: Record<string, string> = version ? { "if-none-match": version } : {};
 		const resp = await this.answered(server, () =>
 			makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers),
 		);

@@ -20,9 +20,11 @@ const serverDocs = new (class {
 	) {
 		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
 		let responseCache = this.map.get(key);
+		// No await without an entry: concurrent readers must find the request in the map.
 		const response = responseCache && (await responseCache);
-		// A 304 has no text: it serves only a reader of its version, its ETag.
-		if (response && (response.status !== 304 || response.headers.etag === headers?.["if-none-match"])) {
+		const version = headers?.["if-none-match"];
+		// Without the text, an answer serves only the reader of its version, its ETag.
+		if (response && (response.status === 200 || (version && response.headers.etag === version))) {
 			return response;
 		} else {
 			responseCache = makeRESTRequestInternal("GET", api, path, server, undefined, undefined, params, headers);
@@ -35,6 +37,7 @@ const serverDocs = new (class {
 
 /**
  * Send a REST request to an InterSystems server.
+ * A GET /doc/ request may be answered from `serverDocs`, up to five seconds old.
  *
  * @param method The REST method.
  * @param api The version of the Atelier API required for this request.
