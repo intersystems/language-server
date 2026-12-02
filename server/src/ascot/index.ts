@@ -15,31 +15,12 @@ import { URI } from "vscode-uri";
 
 export type { MemberInfo } from "@intersystems-community/ascot";
 
-// A client at a password prompt never answers which server a folder has.
-const SERVER_WAIT_MS = 5 * 1000;
-const late = () => new Promise<"late">((resolve) => setTimeout(() => resolve("late"), SERVER_WAIT_MS));
-
 // When a lookup throws, ascot takes the name on trust.
 class RestAtelier extends Atelier {
 	current?: ServerSpec;
 
-	#asked = 0;
-
 	constructor(private readonly folder: string) {
 		super();
-	}
-
-	// Never rejects.
-	async resolve(): Promise<ServerSpec | undefined> {
-		const mine = ++this.#asked;
-		const spec = getServerSpec(this.folder).catch((error) => {
-			connection.console.error(`[ascot] the settings of ${this.folder}: ${error}`);
-			return undefined;
-		});
-		const first = await Promise.race([spec, late()]);
-		if (first !== "late") return first;
-		void spec.then((server) => (server && mine === this.#asked ? applySettings(this.folder) : undefined));
-		return undefined;
 	}
 
 	private server(): ServerSpec {
@@ -172,8 +153,6 @@ export function refreshSettings(): Promise<void> {
 }
 
 function applySettings(folder: string): Promise<void> {
-	// Asked before the queue, so the folders at one password prompt wait together.
-	const asked = folders.get(folder)?.atelier.resolve();
 	return (applied = applied.then(async () => {
 		const f = folders.get(folder);
 		const workspace = await f?.workspace;
@@ -181,17 +160,16 @@ function applySettings(folder: string): Promise<void> {
 		try {
 			const styleFile = await settingFile(folder, "style");
 			// ascot indents the lines a fix adds by this where the style has no `indent.unit`.
-			const unit = styleFile && connection.sendRequest("intersystems/editor/indentUnit", folder).catch(() => null);
-			const indentUnit = (unit && (await Promise.race([unit, late().then(() => null)]))) || undefined;
+			const unit = styleFile ? await connection.sendRequest("intersystems/editor/indentUnit", folder) : null;
 			await applyFile(styleFile, "style", "The folder is checked and formatted without a style.", async (file) => {
 				const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
-				const stale = await workspace.setStyle(style, indentUnit);
+				const stale = await workspace.setStyle(style, unit ?? undefined);
 				// The first run sets the style before the sources.
 				if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
 			});
 
 			// ascot asks the sources in order: the declarations, then the server.
-			const server = await asked;
+			const server = await getServerSpec(folder);
 			const declarationsFile = await settingFile(folder, "declarations");
 			f.atelier.current = server;
 			const at = server && `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}`;
