@@ -26,7 +26,6 @@ export interface MakeRESTRequestParams {
 	checksum?: string;
 	params?: any;
 	headers?: Record<string, string>;
-	accept?: number[];
 }
 
 export interface MakeRESTRequestResult {
@@ -39,18 +38,21 @@ export interface GetTextParams {
 	server: ServerSpec;
 }
 
-/** ascot's settings for a root, as the client resolves them: a file setting is its path, null where none is named. */
+/**
+ * ascot's settings for a root, as the client resolves them: a file setting is its path, null where none is named.
+ * A root is a workspace folder, or a document opened outside every folder; `rootUri` is its uri.
+ */
 export type AscotSettings = {
 	style: string | null;
 	declarations: string | null;
 	diagnostics: string;
 };
 
-/** The settings a configuration change gave a new value for one root. */
-export type AscotSettingsChange = { root: string; settings: Partial<AscotSettings> };
+/** The settings of one root that have a new value. */
+export type AscotSettingsChange = { rootUri: string; settings: Partial<AscotSettings> };
 
 export interface ProtocolMethods {
-	"intersystems/ascot/settings": (root: string) => AscotSettings;
+	"intersystems/ascot/settings": (rootUri: string) => AscotSettings;
 	"intersystems/server/resolveFromUri": (_: string) => Promise<ServerSpec | undefined>;
 	"intersystems/uri/localToVirtual": (_: string) => string;
 	"intersystems/uri/forDocument": (_: string) => string | null;

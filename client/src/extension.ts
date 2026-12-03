@@ -25,7 +25,7 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { ascotSettings, ascotSettingsChanges } from "./ascotSettings";
+import { ascotSettings, ascotSettingsChanges, ascotSourcesChanges } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -175,6 +175,9 @@ export async function activate(context: ExtensionContext) {
 	objectScriptApi.onDidChangeConnection()(() => {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
+		for (const change of ascotSourcesChanges()) {
+			client.sendNotification("intersystems/ascot/settingsChange", change);
+		}
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
 	if (serverManagerExt !== undefined) {
@@ -321,7 +324,6 @@ export async function activate(context: ExtensionContext) {
 				args.checksum,
 				args.params,
 				args.headers,
-				args.accept,
 			).then((respdata) => {
 				if (respdata) {
 					// Can't return the entire AxiosResponse object because it's not JSON.stringify-able due to circularity

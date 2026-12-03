@@ -19,7 +19,6 @@ const makeDocRESTRequest = (() => {
 		params?: AxiosRequestConfig["params"],
 		// `if-none-match` is the version the reader has: the server answers 304, without the text, if it still has that one.
 		headers?: { "if-none-match"?: string },
-		accept?: number[],
 	) => {
 		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
 		let responseCache = map.get(key);
@@ -31,7 +30,18 @@ const makeDocRESTRequest = (() => {
 		if (version ? response?.status === 200 || response?.headers.etag === version : response?.status === 200) {
 			return response;
 		} else {
-			responseCache = makeRESTRequestInternal("GET", api, path, server, undefined, undefined, params, headers, accept);
+			// A 304 (the reader's version is current) and a 404 (no such document) are answers about the document.
+			responseCache = makeRESTRequestInternal(
+				"GET",
+				api,
+				path,
+				server,
+				undefined,
+				undefined,
+				params,
+				headers,
+				[304, 404],
+			);
 			map.set(key, responseCache);
 			setTimeout(() => map.get(key) === responseCache && map.delete(key), 5000);
 			return responseCache;
@@ -51,7 +61,6 @@ const makeDocRESTRequest = (() => {
  * @param checksum Optional checksum. Only passed for SASchema requests.
  * @param params Optional URL parameters. Only passed for GET /doc/ requests.
  * @param headers Optional request headers.
- * @param accept Optional statuses besides 2xx that are the response, not a failure.
  */
 export async function makeRESTRequest(
 	method: "GET" | "POST" | "HEAD",
@@ -62,12 +71,11 @@ export async function makeRESTRequest(
 	checksum?: string,
 	params?: AxiosRequestConfig["params"],
 	headers?: Record<string, string>,
-	accept?: number[],
 ): Promise<AxiosResponse<any> | undefined> {
 	if (method == "GET" && path.startsWith("/doc/")) {
-		return makeDocRESTRequest(api, path, server, params, headers, accept);
+		return makeDocRESTRequest(api, path, server, params, headers);
 	}
-	return makeRESTRequestInternal(method, api, path, server, data, checksum, params, headers, accept);
+	return makeRESTRequestInternal(method, api, path, server, data, checksum, params, headers);
 }
 
 async function makeRESTRequestInternal(
@@ -89,8 +97,8 @@ async function makeRESTRequestInternal(
 		// The server doesn't support the Atelier API version required to make this request
 		client.warn(
 			"Cannot make required REST request to server " +
-			`${server.serverName !== "" ? `'${server.serverName}'` : `${server.host}:${server.port}${server.pathPrefix}`} ` +
-			`because it does not support the '${path}' endpoint, which requires Atelier API version ${api}.`,
+				`${server.serverName !== "" ? `'${server.serverName}'` : `${server.host}:${server.port}${server.pathPrefix}`} ` +
+				`because it does not support the '${path}' endpoint, which requires Atelier API version ${api}.`,
 		);
 		return undefined;
 	}

@@ -1207,7 +1207,6 @@ export async function getClassMemberContext(
  * @param checksum Optional checksum. Only passed for SASchema requests.
  * @param params Optional URL parameters. Only passed for GET /doc/ requests.
  * @param headers Optional request headers.
- * @param accept Optional statuses besides 2xx that are the response, not a failure.
  */
 export async function makeRESTRequest(
 	method: "GET" | "POST",
@@ -1218,7 +1217,6 @@ export async function makeRESTRequest(
 	checksum?: string,
 	params?: any,
 	headers?: Record<string, string>,
-	accept?: number[],
 ): Promise<any | undefined> {
 	// As of version 2.0.0, REST requests are made on the client side
 	return (
@@ -1233,7 +1231,6 @@ export async function makeRESTRequest(
 				checksum,
 				params,
 				headers,
-				accept,
 			})
 			.then((respdata) => respdata ?? undefined)
 	);

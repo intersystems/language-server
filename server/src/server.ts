@@ -36,7 +36,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { closeLone, connectionChanged, workspaceOfDoc } from "./ascot";
+import { collectRoots, workspaceOfDoc } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -166,11 +166,8 @@ documents.onDidClose(async (e) => {
 	tokenBuilders.delete(e.document.uri);
 	serverSpecs.delete(e.document.uri);
 	languageServerSettings.delete(e.document.uri);
-	// Other files may still use a closed one, so ascot keeps it at its disk text.
-	if (await closeLone(e.document.uri)) {
-		return;
-	}
-	// The disk text may differ from the editor's and stale an open document.
+	await collectRoots();
+	// Other files may still use a closed one: ascot keeps it at its disk text, which may stale an open document.
 	const workspace = await workspaceOfDoc(e.document.uri);
 	const affected = (await workspace?.sync(e.document.uri)) ?? [];
 	if (affected.some((doc) => documents.get(doc))) {
@@ -246,7 +243,6 @@ connection.onNotification("intersystems/server/connectionChange", () => {
 	// Clear all cached server connection info
 	serverSpecs.clear();
 	schemaCaches.clear();
-	connectionChanged();
 });
 
 connection.onDocumentSymbol(onDocumentSymbol);

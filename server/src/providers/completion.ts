@@ -1363,12 +1363,6 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 					return null;
 				}
 
-				const local = (await memberRows(doc.uri, membercontext.baseclass)).filter(
-					(row) =>
-						membercontext.context == "instance" ||
-						row.ClassMethod ||
-						(row.MemberType == "parameter" && membercontext.context == "class"),
-				);
 				// Query the server to get the metadata of all appropriate class members
 				const data: QueryData = {
 					query: "",
@@ -1431,8 +1425,14 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 						data.parameters.push(...new Array(4).fill(membercontext.baseclass));
 					}
 				}
-				const respdata = await makeRESTRequest("POST", 1, "/action/query", server, data);
-				const members = mergeRows(local, respdata?.data?.result?.content);
+				const respdata = (await makeRESTRequest("POST", 1, "/action/query", server, data))?.data?.result?.content;
+				const local = (await memberRows(doc.uri, membercontext.baseclass)).filter(
+					(row) =>
+						membercontext.context == "instance" ||
+						row.ClassMethod ||
+						(row.MemberType == "parameter" && membercontext.context == "class"),
+				);
+				const members = mergeRows(local, respdata);
 				if (members.length > 0) {
 					// We got data back
 
