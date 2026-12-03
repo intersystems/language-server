@@ -16,7 +16,7 @@ import {
 	normalizeClassname,
 } from "../utils/functions";
 import { CommandDoc, StudioOpenDialogFile } from "../utils/types";
-import { connection, documents } from "../utils/variables";
+import { documents } from "../utils/variables";
 import { workspaceOfDoc } from "../ascot";
 import * as ld from "../utils/languageDefinitions";
 import commands from "../documentation/commands.json";
@@ -34,10 +34,8 @@ const intersects = (a: Range, b: Range) => compare(a.start, b.end) <= 0 && compa
  * @param range The range within `uri` to format.
  */
 async function formatText(uri: DocumentUri, range?: Range): Promise<TextEdit[] | null> {
-	// Without a style file the extension formats, and does not wait for ascot.
-	const section = "intersystems.language-server.ascot.style";
-	const style: unknown = await connection.workspace.getConfiguration({ scopeUri: uri, section });
-	const workspace = style ? await workspaceOfDoc(uri) : undefined;
+	const workspace = await workspaceOfDoc(uri);
+	// None where no style is in force: the extension formats.
 	const styled = await workspace?.format(uri);
 	if (styled) {
 		return styled.filter((edit) => !range || intersects(edit.range, range));

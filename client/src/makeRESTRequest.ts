@@ -23,7 +23,6 @@ const makeDocRESTRequest = (() => {
 	) => {
 		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
 		let responseCache = map.get(key);
-		// No await without an entry: concurrent readers must find the request in the map.
 		const response = responseCache && (await responseCache);
 		const version = headers?.["if-none-match"];
 		// A 200 has the text.
@@ -90,8 +89,8 @@ async function makeRESTRequestInternal(
 		// The server doesn't support the Atelier API version required to make this request
 		client.warn(
 			"Cannot make required REST request to server " +
-				`${server.serverName !== "" ? `'${server.serverName}'` : `${server.host}:${server.port}${server.pathPrefix}`} ` +
-				`because it does not support the '${path}' endpoint, which requires Atelier API version ${api}.`,
+			`${server.serverName !== "" ? `'${server.serverName}'` : `${server.host}:${server.port}${server.pathPrefix}`} ` +
+			`because it does not support the '${path}' endpoint, which requires Atelier API version ${api}.`,
 		);
 		return undefined;
 	}
