@@ -19,14 +19,14 @@ export type { MemberInfo } from "@intersystems-community/ascot";
 class RestAtelier extends Atelier {
 	private current?: ServerSpec;
 	get server(): ServerSpec {
-		if (!this.current) throw new Error(`no server connection for ${this.folder}`);
+		if (!this.current) throw new Error(`no server connection for ${this.root}`);
 		return this.current;
 	}
 	set server(server: ServerSpec | undefined) {
 		this.current = server;
 	}
 
-	constructor(private readonly folder: string) {
+	constructor(private readonly root: string) {
 		super();
 	}
 
@@ -92,10 +92,10 @@ function traced<T extends object>(target: T): T {
 	});
 }
 
-async function settingFile(folder: string, setting: "style" | "declarations"): Promise<string | undefined> {
+async function settingFile(root: string, setting: "style" | "declarations"): Promise<string | undefined> {
 	const section = `intersystems.language-server.ascot.${setting}`;
-	const file: unknown = await connection.workspace.getConfiguration({ scopeUri: folder, section });
-	const uri = URI.parse(folder);
+	const file: unknown = await connection.workspace.getConfiguration({ scopeUri: root, section });
+	const uri = URI.parse(root);
 	if (uri.scheme !== "file" || typeof file !== "string" || !file) return undefined;
 	const stat = await fs.promises.stat(uri.fsPath).catch(() => undefined);
 	return stat?.isDirectory() ? path.resolve(uri.fsPath, file) : undefined;
@@ -122,14 +122,69 @@ async function applyFile(
 	}
 }
 
-interface Folder {
+/** ascot's workspace with `sync` in place of `open` and `close`. */
+export type SyncedWorkspace = Omit<Workspace, "open" | "close"> & {
+	/** Brings ascot's copy of a file, or of every file under a directory, up to date; the uris now stale. */
+	sync(uri: string): Promise<string[]>;
+};
+
+// The class, routine and include files at or under a path on disk. A link counts as no file.
+async function sourceFiles(fsPath: string): Promise<string[]> {
+	const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
+	// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
+	if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
+		const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
+		const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
+		const files = stat?.isFile()
+			? [fsPath]
+			: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+		return files.filter((file) => /\.(cls|mac|int|inc)$/i.test(file));
+	} else {
+		return [];
+	}
+}
+
+function synced(workspace: Workspace): SyncedWorkspace {
+	const sync = async (uri: string): Promise<string[]> => {
+		const text = documents.get(uri)?.getText();
+		if (text !== undefined) {
+			return workspace.open(uri, text);
+		} else {
+			const { scheme, fsPath } = URI.parse(uri);
+			const files = scheme === "file" ? await sourceFiles(fsPath) : [];
+			// `open` replaces a document: close only what the disk no longer has at the uri.
+			const stale = files.includes(fsPath) ? [] : await workspace.close(uri);
+			for (const file of files) {
+				const fileUri = URI.file(file).toString();
+				const text = await fs.promises.readFile(file, "utf-8").catch(() => undefined);
+				// The editor's text wins, also for a file opened during the read.
+				if (text !== undefined && !documents.get(fileUri)) stale.push(...(await workspace.open(fileUri, text)));
+			}
+			// Closing a directory closed the editor's documents under it too.
+			for (const doc of documents.all()) {
+				if (doc.uri.startsWith(`${uri}/`)) stale.push(...(await workspace.open(doc.uri, doc.getText())));
+			}
+			return stale;
+		}
+	};
+	return new Proxy(workspace as unknown as SyncedWorkspace, {
+		get: (target, prop, receiver) => (prop === "sync" ? sync : Reflect.get(target, prop, receiver)),
+	});
+}
+
+/** One ascot workspace and what the server last gave it. */
+interface Root {
 	// None where ascot could not start.
-	workspace: Promise<Workspace | undefined>;
+	workspace: Promise<SyncedWorkspace | undefined>;
 	atelier: RestAtelier;
-	// What the folder last applied, to skip an unchanged one.
+	// What the root last applied, to skip an unchanged one.
 	env?: string;
 }
-const folders = new Map<string, Folder>();
+/**
+ * By root: a workspace folder's uri, or the uri of a document opened outside every folder.
+ * `workspaceOfRoot` makes one per root; only `closeLone` removes one, a lone document's.
+ */
+const roots = new Map<string, Root>();
 let initialized = false;
 
 // Runs must not overlap: each compares with what the last one recorded.
@@ -142,17 +197,17 @@ export function refreshSettings(): Promise<void> {
 		const setting = connection.workspace.getConfiguration("intersystems.language-server.trace.ascot");
 		tracing = (await setting.catch(() => undefined)) === "on";
 	});
-	for (const folder of folders.keys()) void applySettings(folder);
+	for (const root of roots.keys()) void applySettings(root);
 	return applied;
 }
 
-function applySettings(folder: string): Promise<void> {
+function applySettings(root: string): Promise<void> {
 	return (applied = applied.then(async () => {
-		const f = folders.get(folder);
+		const f = roots.get(root);
 		const workspace = await f?.workspace;
 		if (!f || !workspace) return;
 		try {
-			const styleFile = await settingFile(folder, "style");
+			const styleFile = await settingFile(root, "style");
 			await applyFile(styleFile, "style", "The folder is checked and formatted without a style.", async (file) => {
 				const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
 				const stale = await workspace.setStyle(style);
@@ -160,8 +215,8 @@ function applySettings(folder: string): Promise<void> {
 				if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
 			});
 
-			const server = await getServerSpec(folder);
-			const declarationsFile = await settingFile(folder, "declarations");
+			const server = await getServerSpec(root);
+			const declarationsFile = await settingFile(root, "declarations");
 			f.atelier.server = server;
 			const at = server && `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}`;
 			const bundled = "The folder is checked against the declarations bundled with the extension.";
@@ -180,48 +235,47 @@ function applySettings(folder: string): Promise<void> {
 			});
 
 			const filter: unknown = await connection.workspace.getConfiguration({
-				scopeUri: folder,
+				scopeUri: root,
 				section: "intersystems.language-server.ascot.diagnostics",
 			});
 			// Throws on a value ascot refuses.
 			await workspace.setDiagnostics([typeof filter === "string" ? filter : ""]);
 		} catch (error) {
-			connection.console.error(`[ascot] the settings of ${folder}: ${error}`);
+			connection.console.error(`[ascot] the settings of ${root}: ${error}`);
 		}
 	}));
 }
 
-function workspaceOfFolder(folder: string): Promise<Workspace | undefined> {
-	let f = folders.get(folder);
+function workspaceOfRoot(root: string): Promise<SyncedWorkspace | undefined> {
+	let f = roots.get(root);
 	if (!f) {
-		const workspace = createWorkspace().then(traced, (error) => {
-			connection.console.error(`[ascot] unavailable for ${folder}: ${error}`);
-			return undefined;
-		});
-		f = { workspace, atelier: new RestAtelier(folder) };
-		folders.set(folder, f);
-		if (initialized) void applySettings(folder);
+		const workspace = createWorkspace()
+			.then(async (ascot) => {
+				const workspace = synced(traced(ascot));
+				await workspace.sync(root);
+				return workspace;
+			})
+			.catch((error) => {
+				connection.console.error(`[ascot] unavailable for ${root}: ${error}`);
+				return undefined;
+			});
+		f = { workspace, atelier: new RestAtelier(root) };
+		roots.set(root, f);
+		if (initialized) void applySettings(root);
 	}
 	return f.workspace;
 }
 
-// Requests wait for the startup scan: it discards the stale lists `open` returns.
-let scanned = Promise.resolve();
-export function setStartupScan(scan: Promise<void>): void {
-	scanned = scan;
-}
-
 /** The ascot workspace of a document or folder, its settings applied; none where ascot has no workspace for it. */
-export async function workspaceOfDoc(uri: string): Promise<Workspace | undefined> {
-	await scanned;
+export async function workspaceOfDoc(uri: string): Promise<SyncedWorkspace | undefined> {
 	const open = await connection.workspace.getWorkspaceFolders();
 	const folder = open?.find((f) => uri === f.uri || uri.startsWith(f.uri.endsWith("/") ? f.uri : `${f.uri}/`))?.uri;
 	// A diff's old side gets no workspace of its own: alone, it would miss its folder's classes.
 	if (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri))) {
-		const workspace = await workspaceOfFolder(folder ?? uri);
+		const workspace = await workspaceOfRoot(folder ?? uri);
 		await applied;
 		// Closed during the wait: its workspace is disposed.
-		return folders.has(folder ?? uri) ? workspace : undefined;
+		return roots.has(folder ?? uri) ? workspace : undefined;
 	} else {
 		return undefined;
 	}
@@ -230,43 +284,14 @@ export async function workspaceOfDoc(uri: string): Promise<Workspace | undefined
 // A lone workspace holds about 30 MB with the bundled declarations.
 // Queued with the settings runs, so none meets a workspace half gone.
 export async function closeLone(uri: string): Promise<boolean> {
-	if (!folders.has(uri)) return false;
+	if (!roots.has(uri)) return false;
 	await (applied = applied.then(async () => {
 		// Reopened meanwhile.
 		if (documents.get(uri)) return;
-		const workspace = await folders.get(uri)?.workspace;
-		folders.delete(uri);
-		held.delete(uri);
+		const workspace = await roots.get(uri)?.workspace;
+		roots.delete(uri);
 		// Rejects once ascot has trapped.
 		workspace?.[Symbol.dispose]().catch(() => {});
 	}));
 	return true;
-}
-
-const held = new Set<string>();
-export const heldUnder = (uri: string) =>
-	held.has(uri) ? [uri] : [...held].filter((doc) => doc.startsWith(uri + "/"));
-
-// The startup scan passes the folder: a document's own lookup of it waits for that scan.
-export async function openDoc(uri: string, text: string, folder?: string): Promise<string[]> {
-	held.add(uri);
-	try {
-		const workspace = await (folder ? workspaceOfFolder(folder) : workspaceOfDoc(uri));
-		return (await workspace?.open(uri, text)) ?? [];
-	} catch (error) {
-		// The callers are event handlers: a rejection there ends the server.
-		console.log(error);
-		return [];
-	}
-}
-
-export async function closeDoc(uri: string): Promise<string[]> {
-	held.delete(uri);
-	try {
-		const workspace = await workspaceOfDoc(uri);
-		return (await workspace?.close(uri)) ?? [];
-	} catch (error) {
-		console.log(error);
-		return [];
-	}
 }

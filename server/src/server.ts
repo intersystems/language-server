@@ -1,9 +1,6 @@
-import * as fs from "fs";
-import * as path from "path";
 import {
 	DidChangeConfigurationNotification,
 	DidChangeWatchedFilesNotification,
-	FileChangeType,
 	TextDocumentSyncKind,
 	WatchKind,
 	CodeActionKind,
@@ -39,7 +36,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { openDoc, closeDoc, closeLone, heldUnder, refreshSettings, setStartupScan } from "./ascot";
+import { closeLone, refreshSettings, workspaceOfDoc } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -53,24 +50,7 @@ import {
 import { parseDocument, getLegend } from "./parse/parse";
 import { isolateEmbeddedLanguage, languageAtPosition } from "./providers/requestForwarding";
 
-connection.onInitialize((params) => {
-	setStartupScan(
-		(async () => {
-			try {
-				for (const folder of params.workspaceFolders ?? []) {
-					const folderURI = URI.parse(folder.uri);
-					if (folderURI.scheme !== "file") continue;
-					for (const filePath of await sourceFiles(folderURI.fsPath)) {
-						const fileString = await fs.promises.readFile(filePath, "utf-8");
-						await openDoc(URI.file(filePath).toString(), fileString, folder.uri);
-					}
-				}
-			} catch (rawError) {
-				// Every request waits on this promise, so it must not reject.
-				console.log(rawError);
-			}
-		})(),
-	);
+connection.onInitialize(() => {
 	return {
 		capabilities: {
 			textDocumentSync: TextDocumentSyncKind.Full,
@@ -118,7 +98,7 @@ connection.onInitialize((params) => {
 	};
 });
 
-connection.onInitialized(() => {
+connection.onInitialized(async () => {
 	// Register for relevant configuration changes.
 	connection.client.register(DidChangeConfigurationNotification.type, {
 		section: ["intersystems.language-server", "intersystems.servers", "objectscript.conn"],
@@ -132,45 +112,20 @@ connection.onInitialized(() => {
 		],
 	});
 	refreshSettings();
+	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) void workspaceOfDoc(folder.uri);
 });
-
-const SOURCE = /\.(cls|mac|int|inc)$/i;
-
-async function sourceFiles(dir: string): Promise<string[]> {
-	try {
-		const entries = await fs.promises.readdir(dir, { recursive: true, withFileTypes: true });
-		return entries.filter((e) => e.isFile() && SOURCE.test(e.name)).map((e) => path.join(e.parentPath, e.name));
-	} catch {
-		return [];
-	}
-}
-
-// An open file is the editor's, also one opened during the read.
-async function reread(uri: string, deleted: boolean): Promise<string[]> {
-	const text = deleted ? undefined : await readWorkspaceFile(uri);
-	if (documents.get(uri)) return [];
-	return text === undefined ? closeDoc(uri) : openDoc(uri, text);
-}
 
 // In order: a file deleted in one batch and created in the next must end up read.
 let watched: Promise<void> = Promise.resolve();
 connection.onDidChangeWatchedFiles(({ changes }) => {
 	const batch = async () => {
 		let stale = false;
-		for (const { uri, type } of changes) {
+		for (const { uri } of changes) {
 			if (!uri.startsWith("file:")) continue;
-			const affected: string[] = [];
-			if (type === FileChangeType.Deleted) {
-				for (const doc of heldUnder(uri)) affected.push(...(await reread(doc, true)));
-			} else if (SOURCE.test(uri)) {
-				affected.push(...(await reread(uri, false)));
-			} else if (type === FileChangeType.Created) {
-				for (const file of await sourceFiles(URI.parse(uri).fsPath)) {
-					affected.push(...(await reread(URI.file(file).toString(), false)));
-				}
-			}
+			const workspace = await workspaceOfDoc(uri);
+			const affected = (await workspace?.sync(uri)) ?? [];
 			// ascot names the document itself stale every time.
-			stale ||= affected.some((doc) => documents.get(doc));
+			stale ||= affected.some((doc) => doc !== uri && documents.get(doc));
 		}
 		if (stale) connection.languages.diagnostics.refresh();
 	};
@@ -210,21 +165,10 @@ documents.onDidClose(async (e) => {
 	// Other files may still use a closed one, so ascot keeps it at its disk text.
 	if (await closeLone(e.document.uri)) return;
 	// The disk text may differ from the editor's and stale an open document.
-	const affected = await reread(e.document.uri, false);
+	const workspace = await workspaceOfDoc(e.document.uri);
+	const affected = (await workspace?.sync(e.document.uri)) ?? [];
 	if (affected.some((doc) => documents.get(doc))) connection.languages.diagnostics.refresh();
 });
-
-// A link counts as no file, as in the startup scan.
-async function readWorkspaceFile(docURI: string): Promise<string | undefined> {
-	const uri = URI.parse(docURI);
-	if (uri.scheme !== "file") return undefined;
-	try {
-		if (!(await fs.promises.lstat(uri.fsPath)).isFile()) return undefined;
-		return await fs.promises.readFile(uri.fsPath, "utf-8");
-	} catch {
-		return undefined;
-	}
-}
 
 // The content of a text document has changed. This event is emitted
 // when the text document first opened or when its content has changed.
@@ -240,7 +184,8 @@ documents.onDidChangeContent(async (change) => {
 			change.document.getText(),
 		).compressedlinearray,
 	);
-	const affected = await openDoc(change.document.uri, change.document.getText());
+	const workspace = await workspaceOfDoc(change.document.uri);
+	const affected = (await workspace?.sync(change.document.uri)) ?? [];
 	// The client pulls again only the edited document unless asked.
 	if (affected.some((uri) => uri !== change.document.uri)) {
 		connection.languages.diagnostics.refresh();

@@ -18,7 +18,7 @@ export const connection: Omit<Connection, "sendRequest"> & {
 } = createConnection();
 
 /**
- * TextDocument manager.
+ * TextDocument manager. It manages documents opened in VS Code. Document content may differ from what's in disk or on server.
  */
 export const documents: TextDocuments<TextDocument> = new TextDocuments(TextDocument);
 
