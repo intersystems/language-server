@@ -36,7 +36,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { collectRoots, workspaceOf } from "./ascot";
+import { workspaceOf } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -165,11 +165,8 @@ documents.onDidClose(async (e) => {
 	tokenBuilders.delete(e.document.uri);
 	serverSpecs.delete(e.document.uri);
 	languageServerSettings.delete(e.document.uri);
-	await collectRoots();
-	// Other files may still use a closed one: ascot keeps it at its disk text, which may stale an open document.
 	const workspace = await workspaceOf(e.document.uri);
-	const affected = (await workspace?.sync(e.document.uri)) ?? [];
-	if (affected.some((doc) => documents.get(doc))) {
+	if ((await workspace?.sync(e.document.uri))?.some((uri) => documents.get(uri))) {
 		connection.languages.diagnostics.refresh();
 	}
 });
@@ -189,8 +186,7 @@ documents.onDidChangeContent(async (change) => {
 		).compressedlinearray,
 	);
 	const workspace = await workspaceOf(change.document.uri);
-	const affected = await workspace?.sync(change.document.uri);
-	if (affected?.some((uri) => uri !== change.document.uri)) {
+	if ((await workspace?.sync(change.document.uri))?.some((uri) => uri !== change.document.uri && documents.get(uri))) {
 		connection.languages.diagnostics.refresh();
 	}
 });

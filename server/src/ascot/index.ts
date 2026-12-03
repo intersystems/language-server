@@ -111,11 +111,18 @@ async function sourceFiles(fsPath: string): Promise<string[]> {
 	}
 }
 
-function synced(workspace: Workspace): SyncedWorkspace {
+// `ownDocument` is the root where it is a document, not a folder: once the editor closes it, `sync` ends the workspace.
+function synced(workspace: Workspace, ownDocument: string | undefined): SyncedWorkspace {
 	const sync = async (uri: string): Promise<string[]> => {
 		const text = documents.get(uri)?.getText();
 		if (text !== undefined) {
 			return workspace.open(uri, text);
+		} else if (uri === ownDocument) {
+			// Each such workspace holds about 30 MB.
+			roots.delete(uri);
+			// After the settings changes under way; rejects once ascot has trapped.
+			applied = applied.then(() => workspace[Symbol.dispose]().catch(() => {}));
+			return [];
 		} else {
 			const { scheme, fsPath } = URI.parse(uri);
 			const files = scheme === "file" ? await sourceFiles(fsPath) : [];
@@ -145,7 +152,7 @@ function synced(workspace: Workspace): SyncedWorkspace {
 
 /**
  * Every ascot workspace by the uri of its root: a workspace folder, or a document opened outside every folder.
- * `workspaceOf` makes one per root; `collectRoots` removes a document's once the editor closed it.
+ * `workspaceOf` makes one per root; `sync` removes a document's once the editor closed it.
  * None where ascot could not start.
  */
 const roots = new Map<string, Promise<SyncedWorkspace | undefined>>();
@@ -205,48 +212,30 @@ connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
 	tracing = on;
 });
 
-/** The ascot workspace of a document or folder, its settings applied; none where ascot has no workspace for it. */
+/** The ascot workspace of a document or folder, loaded and with its settings; none where ascot has no workspace for it. */
 export async function workspaceOf(uri: string): Promise<SyncedWorkspace | undefined> {
 	const open = await connection.workspace.getWorkspaceFolders();
 	const folder = open?.find((f) => uri === f.uri || uri.startsWith(f.uri.endsWith("/") ? f.uri : `${f.uri}/`))?.uri;
-	// A diff's old side gets no workspace of its own: alone, it would miss its folder's classes.
-	if (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri))) {
-		const rootUri = folder ?? uri;
-		let workspace = roots.get(rootUri);
-		if (!workspace) {
-			workspace = createWorkspace()
-				.then(async (ascot) => {
-					const workspace = synced(traced(ascot));
-					await workspace.sync(rootUri);
-					await applySettings(rootUri, workspace, await connection.sendRequest("intersystems/ascot/settings", rootUri));
-					return workspace;
-				})
-				.catch((error) => {
-					connection.console.error(`[ascot] unavailable for ${rootUri}: ${error}`);
-					return undefined;
-				});
-			roots.set(rootUri, workspace);
-		}
-		const ready = await workspace;
-		await applied;
-		// Closed during the wait: its workspace is disposed.
-		return roots.has(rootUri) ? ready : undefined;
-	} else {
-		return undefined;
+	const rootUri = folder ?? uri;
+	let workspace = roots.get(rootUri);
+	// A document outside every folder becomes its own root when the editor opens it.
+	// A diff's old side does not: alone, it would miss its folder's classes.
+	if (!workspace && (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri)))) {
+		workspace = createWorkspace()
+			.then(async (ascot) => {
+				const workspace = synced(traced(ascot), folder ? undefined : uri);
+				await applySettings(rootUri, workspace, await connection.sendRequest("intersystems/ascot/settings", rootUri));
+				await workspace.sync(rootUri);
+				return workspace;
+			})
+			.catch((error) => {
+				connection.console.error(`[ascot] unavailable for ${rootUri}: ${error}`);
+				return undefined;
+			});
+		roots.set(rootUri, workspace);
 	}
-}
-
-/** Disposes the workspaces of documents outside every folder that the editor no longer has open: each holds about 30 MB. */
-export function collectRoots(): Promise<void> {
-	// In the settings queue: a settings change must not meet a workspace half gone.
-	return (applied = applied.then(async () => {
-		const folders = (await connection.workspace.getWorkspaceFolders()) ?? [];
-		for (const [rootUri, workspace] of roots) {
-			if (!documents.get(rootUri) && !folders.some((folder) => folder.uri === rootUri)) {
-				roots.delete(rootUri);
-				// Rejects once ascot has trapped.
-				(await workspace)?.[Symbol.dispose]().catch(() => {});
-			}
-		}
-	}));
+	const ready = await workspace;
+	await applied;
+	// Its document closed during the wait: the workspace is disposed.
+	return roots.has(rootUri) ? ready : undefined;
 }
