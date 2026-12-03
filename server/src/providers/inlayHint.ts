@@ -1,7 +1,7 @@
 import { InlayHint, InlayHintParams } from "vscode-languageserver/node";
-import { workspaceOfDoc } from "../ascot";
+import { workspaceOf } from "../ascot";
 
 export async function onInlayHint(params: InlayHintParams): Promise<InlayHint[]> {
-	const workspace = await workspaceOfDoc(params.textDocument.uri);
+	const workspace = await workspaceOf(params.textDocument.uri);
 	return (await workspace?.inlayHint(params.textDocument.uri, params.range)) ?? [];
 }

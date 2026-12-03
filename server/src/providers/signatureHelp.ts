@@ -25,7 +25,7 @@ import {
 import { SignatureHelpDocCache, SignatureHelpMacroContext } from "../utils/types";
 import { documents } from "../utils/variables";
 import * as ld from "../utils/languageDefinitions";
-import { workspaceOfDoc } from "../ascot";
+import { workspaceOf } from "../ascot";
 
 /**
  * Cache of the macro context info required to do a macro expansion when the selected parameter changes.
@@ -777,7 +777,7 @@ async function getMethodSignatureHelpFromAscot(
 	method: string,
 	showingDoc: boolean,
 ): Promise<SignatureHelp | null | undefined> {
-	const workspace = await workspaceOfDoc(uri);
+	const workspace = await workspaceOf(uri);
 	const named = async (name: string) => (await workspace?.queryMem(cls, name))?.find((m) => m.name === name);
 	const mem = (method == "%New" && (await named("%OnNew"))) || (await named(method));
 	if (mem?.kind.tag !== "method" && mem?.kind.tag !== "class-method" && mem?.kind.tag !== "client-method") {

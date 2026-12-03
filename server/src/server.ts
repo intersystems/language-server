@@ -36,7 +36,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { collectRoots, workspaceOfDoc } from "./ascot";
+import { collectRoots, workspaceOf } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -103,16 +103,15 @@ connection.onInitialized(async () => {
 	connection.client.register(DidChangeConfigurationNotification.type, {
 		section: ["intersystems.language-server", "intersystems.servers", "objectscript.conn"],
 	});
-	// VS Code matches a glob by case on a case-sensitive file system.
-	// A folder that comes or goes as a whole is reported without its files.
 	connection.client.register(DidChangeWatchedFilesNotification.type, {
 		watchers: [
+			// cls/mac/int/inc, case-insensitive
 			{ globPattern: "**/*.{[cC][lL][sS],[mM][aA][cC],[iI][nN][tT],[iI][nN][cC]}", kind: WatchKind.Change },
 			{ globPattern: "**/*", kind: WatchKind.Create | WatchKind.Delete },
 		],
 	});
 	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) {
-		void workspaceOfDoc(folder.uri);
+		void workspaceOf(folder.uri);
 	}
 });
 
@@ -125,7 +124,7 @@ connection.onDidChangeWatchedFiles(({ changes }) => {
 			if (!uri.startsWith("file:")) {
 				continue;
 			}
-			const workspace = await workspaceOfDoc(uri);
+			const workspace = await workspaceOf(uri);
 			const affected = (await workspace?.sync(uri)) ?? [];
 			// ascot names the document itself stale every time.
 			stale ||= affected.some((doc) => doc !== uri && documents.get(doc));
@@ -168,7 +167,7 @@ documents.onDidClose(async (e) => {
 	languageServerSettings.delete(e.document.uri);
 	await collectRoots();
 	// Other files may still use a closed one: ascot keeps it at its disk text, which may stale an open document.
-	const workspace = await workspaceOfDoc(e.document.uri);
+	const workspace = await workspaceOf(e.document.uri);
 	const affected = (await workspace?.sync(e.document.uri)) ?? [];
 	if (affected.some((doc) => documents.get(doc))) {
 		connection.languages.diagnostics.refresh();
@@ -189,10 +188,9 @@ documents.onDidChangeContent(async (change) => {
 			change.document.getText(),
 		).compressedlinearray,
 	);
-	const workspace = await workspaceOfDoc(change.document.uri);
-	const affected = (await workspace?.sync(change.document.uri)) ?? [];
-	// The client pulls again only the edited document unless asked.
-	if (affected.some((uri) => uri !== change.document.uri)) {
+	const workspace = await workspaceOf(change.document.uri);
+	const affected = await workspace?.sync(change.document.uri);
+	if (affected?.some((uri) => uri !== change.document.uri)) {
 		connection.languages.diagnostics.refresh();
 	}
 });

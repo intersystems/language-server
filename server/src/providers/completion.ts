@@ -38,7 +38,7 @@ import {
 	LanguageServerConfiguration,
 } from "../utils/types";
 import { documents, corePropertyParams, mppContinue } from "../utils/variables";
-import { workspaceOfDoc, MemberInfo } from "../ascot";
+import { workspaceOf, MemberInfo } from "../ascot";
 import * as ld from "../utils/languageDefinitions";
 
 import structuredSystemVariables from "../documentation/structuredSystemVariables.json";
@@ -2536,7 +2536,7 @@ export async function onCompletion(params: CompletionParams): Promise<Completion
 
 async function classRows(uri: string, prefix: string, settings: LanguageServerConfiguration) {
 	const rows: { Name: string; Deprecated: boolean }[] = [];
-	const workspace = await workspaceOfDoc(uri);
+	const workspace = await workspaceOf(uri);
 	for (const [, cls] of (await workspace?.queryCls(prefix)) ?? []) {
 		if (settings.completion.showDeprecated || !cls.deprecated) {
 			rows.push({ Name: cls.name, Deprecated: cls.deprecated });
@@ -2556,7 +2556,7 @@ const MEMBER_TYPES: Partial<Record<MemberInfo["kind"]["tag"], string>> = {
 };
 
 async function memberRows(uri: string, cls: string) {
-	const workspace = await workspaceOfDoc(uri);
+	const workspace = await workspaceOf(uri);
 	return ((await workspace?.queryMem(cls, "")) ?? []).flatMap((mem) => {
 		const MemberType = MEMBER_TYPES[mem.kind.tag];
 		if (!MemberType) {
@@ -2585,7 +2585,7 @@ function mergeRows<T extends { Name: string }>(local: T[], rows: unknown): T[] {
 
 export async function onCompletionResolve(item: CompletionItem): Promise<CompletionItem> {
 	if (Array.isArray(item.data) && item.data[0] === "class") {
-		const workspace = await workspaceOfDoc(item.data[2]);
+		const workspace = await workspaceOf(item.data[2]);
 		const cls = (await workspace?.queryCls(item.data[1]))?.find(([, c]) => c.name === item.data[1])?.[1];
 		if (cls) {
 			item.documentation = { kind: MarkupKind.Markdown, value: documaticHtmlToMarkdown(cls.doc) };

@@ -145,7 +145,7 @@ function synced(workspace: Workspace): SyncedWorkspace {
 
 /**
  * Every ascot workspace by the uri of its root: a workspace folder, or a document opened outside every folder.
- * `workspaceOfDoc` makes one per root; `collectRoots` removes a document's once the editor closed it.
+ * `workspaceOf` makes one per root; `collectRoots` removes a document's once the editor closed it.
  * None where ascot could not start.
  */
 const roots = new Map<string, Promise<SyncedWorkspace | undefined>>();
@@ -206,7 +206,7 @@ connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
 });
 
 /** The ascot workspace of a document or folder, its settings applied; none where ascot has no workspace for it. */
-export async function workspaceOfDoc(uri: string): Promise<SyncedWorkspace | undefined> {
+export async function workspaceOf(uri: string): Promise<SyncedWorkspace | undefined> {
 	const open = await connection.workspace.getWorkspaceFolders();
 	const folder = open?.find((f) => uri === f.uri || uri.startsWith(f.uri.endsWith("/") ? f.uri : `${f.uri}/`))?.uri;
 	// A diff's old side gets no workspace of its own: alone, it would miss its folder's classes.

@@ -25,7 +25,7 @@ import { StudioOpenDialogFile, QueryData } from "../utils/types";
 import * as ld from "../utils/languageDefinitions";
 import parameterTypes from "../documentation/parameterTypes.json";
 import sqlReservedWords from "../documentation/sqlReservedWords.json";
-import { workspaceOfDoc } from "../ascot";
+import { workspaceOf } from "../ascot";
 
 /**
  * Helper method  that appends `range` to value of `key` in `map`
@@ -63,7 +63,7 @@ export async function onDiagnostics(params: DocumentDiagnosticParams): Promise<D
 
 	const server = await getServerSpec(doc.uri);
 	const settings = await getLanguageServerSettings(doc.uri);
-	const workspace = await workspaceOfDoc(doc.uri);
+	const workspace = await workspaceOf(doc.uri);
 	const diagnostics: Diagnostic[] = ((await workspace?.diagnostics(doc.uri)) ?? []).map((d) => ({
 		...d,
 		source: "Ascot via InterSystems Language Server",
