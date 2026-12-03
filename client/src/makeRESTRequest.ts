@@ -16,15 +16,18 @@ const serverDocs = new (class {
 		path: string,
 		server: ServerSpec,
 		params?: AxiosRequestConfig["params"],
-		headers?: Record<string, string>,
+		// `if-none-match` is the version the reader has: the server answers 304, without the text, if it still has that one.
+		headers?: { "if-none-match"?: string },
 	) {
 		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
 		let responseCache = this.map.get(key);
 		// No await without an entry: concurrent readers must find the request in the map.
 		const response = responseCache && (await responseCache);
 		const version = headers?.["if-none-match"];
-		// Without the text, an answer serves only the reader of its version, its ETag.
-		if (response && (response.status === 200 || (version && response.headers.etag === version))) {
+		// A 200 has the text.
+		// A reader with a version takes the text, or the word that its version is still the server's.
+		// A reader without a version needs the text.
+		if (version ? response?.status === 200 || response?.headers.etag === version : response?.status === 200) {
 			return response;
 		} else {
 			responseCache = makeRESTRequestInternal("GET", api, path, server, undefined, undefined, params, headers);
