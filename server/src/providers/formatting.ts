@@ -39,7 +39,9 @@ async function formatText(uri: DocumentUri, range?: Range): Promise<TextEdit[] |
 	const style: unknown = await connection.workspace.getConfiguration({ scopeUri: uri, section });
 	const workspace = style ? await workspaceOfDoc(uri) : undefined;
 	const styled = await workspace?.format(uri);
-	if (styled) return styled.filter((edit) => !range || intersects(edit.range, range));
+	if (styled) {
+		return styled.filter((edit) => !range || intersects(edit.range, range));
+	}
 	const result: TextEdit[] = [];
 	const doc = documents.get(uri);
 	if (doc === undefined) {

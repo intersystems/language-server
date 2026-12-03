@@ -785,7 +785,9 @@ async function getMethodSignatureHelpFromAscot(
 	}
 	const { normal, variadic, t } = mem.kind.val;
 	// As on the server's path: no signature for a method without arguments, `%New` apart.
-	if (!normal.length && !variadic && method != "%New") return null;
+	if (!normal.length && !variadic && method != "%New") {
+		return null;
+	}
 	const out = ["%New", "%Open", "%OpenId"].includes(method) ? cls : t;
 	// Spelled as the server's signatures are.
 	const spell = (arg: (typeof normal)[number], dots = "") =>

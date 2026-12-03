@@ -20,7 +20,9 @@ export type { MemberInfo } from "@intersystems-community/ascot";
 class RestAtelier extends Atelier {
 	private current?: ServerSpec;
 	get server(): ServerSpec {
-		if (!this.current) throw new Error(`no server connection for ${this.root}`);
+		if (!this.current) {
+			throw new Error(`no server connection for ${this.root}`);
+		}
 		return this.current;
 	}
 	set server(server: ServerSpec | undefined) {
@@ -35,15 +37,26 @@ class RestAtelier extends Atelier {
 		const data = { query: sql, parameters: params };
 		const resp = await makeRESTRequest("POST", 1, "/action/query", this.server, data);
 		const rows = resp?.data?.result?.content;
-		if (!Array.isArray(rows)) throw new Error(resp?.data?.status?.summary || "the REST request failed");
+		if (!Array.isArray(rows)) {
+			throw new Error(resp?.data?.status?.summary || "the REST request failed");
+		}
 		return JSON.stringify(rows);
 	}
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
-		const server = this.server;
-		// Headers even without a version: without them the client fails a 404 when it retries with the credentials.
-		const headers: Record<string, string> = version ? { "if-none-match": version } : {};
-		const resp = await makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers);
+		const headers = version ? { "if-none-match": version } : undefined;
+		// A 304 is "unchanged" and a 404 "absent": responses, not failures.
+		const resp = await makeRESTRequest(
+			"GET",
+			1,
+			`/doc/${name}`,
+			this.server,
+			undefined,
+			undefined,
+			undefined,
+			headers,
+			[304, 404],
+		);
 		const { content, ts } = resp?.data?.result ?? {};
 		if (resp?.status === 304 || (version && ts === version)) {
 			return { tag: "unchanged" };
@@ -58,7 +71,9 @@ class RestAtelier extends Atelier {
 	}
 
 	async docUri(name: string): Promise<string | undefined> {
-		if (!this.current) return undefined;
+		if (!this.current) {
+			return undefined;
+		}
 		const uri: string | null = await connection.sendRequest("intersystems/uri/forDocument", name);
 		return uri || undefined;
 	}
@@ -66,15 +81,21 @@ class RestAtelier extends Atelier {
 
 let tracing = false;
 const trace = (line: string): void => {
-	if (tracing) connection.console.log(`[ascot] ${line}`);
+	if (tracing) {
+		connection.console.log(`[ascot] ${line}`);
+	}
 };
 function traced<T extends object>(target: T): T {
 	return new Proxy(target, {
 		get(target, prop, receiver) {
 			const value = Reflect.get(target, prop, receiver);
-			if (typeof value !== "function") return value;
+			if (typeof value !== "function") {
+				return value;
+			}
 			return async (...args: unknown[]) => {
-				if (!tracing) return value.apply(target, args);
+				if (!tracing) {
+					return value.apply(target, args);
+				}
 				// Megabytes of declaration bytes turned to JSON cost a gigabyte.
 				const shown = JSON.stringify(args, (_, v) =>
 					Array.isArray(v) ? v.map((x) => (x instanceof Uint8Array ? `${x.byteLength} bytes` : x)) : v,
@@ -129,11 +150,15 @@ function synced(workspace: Workspace): SyncedWorkspace {
 				const fileUri = URI.file(file).toString();
 				const text = await fs.promises.readFile(file, "utf-8").catch(() => undefined);
 				// The editor's text wins, also for a file opened during the read.
-				if (text !== undefined && !documents.get(fileUri)) stale.push(...(await workspace.open(fileUri, text)));
+				if (text !== undefined && !documents.get(fileUri)) {
+					stale.push(...(await workspace.open(fileUri, text)));
+				}
 			}
 			// Closing a directory closed the editor's documents under it too.
 			for (const doc of documents.all()) {
-				if (doc.uri.startsWith(`${uri}/`)) stale.push(...(await workspace.open(doc.uri, doc.getText())));
+				if (doc.uri.startsWith(`${uri}/`)) {
+					stale.push(...(await workspace.open(doc.uri, doc.getText())));
+				}
 			}
 			return stale;
 		}
@@ -152,7 +177,9 @@ async function applyFile(
 	try {
 		await apply(file);
 	} catch (error) {
-		if (!file) throw error;
+		if (!file) {
+			throw error;
+		}
 		const reason = error instanceof Error ? error.message : error;
 		void connection.window.showWarningMessage(`ascot cannot read the ${what} file ${file}: ${reason}. ${instead}`);
 		await apply(null);
@@ -180,53 +207,69 @@ async function applySettings(
 	workspace: SyncedWorkspace,
 	settings: Partial<AscotSettings>,
 ): Promise<void> {
-	try {
-		if (settings.style !== undefined) {
-			const instead = "The folder is checked and formatted without a style.";
-			await applyFile(settings.style, "style", instead, async (file) => {
-				await workspace.setStyle(file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined);
-			});
+	// Each by itself: one that fails must not keep the next from being applied.
+	const attempt = async (apply: () => Promise<void>) => {
+		try {
+			await apply();
+		} catch (error) {
+			connection.console.error(`[ascot] the settings of ${root}: ${error}`);
 		}
-		if (settings.declarations !== undefined) {
-			f.declarations = settings.declarations;
+	};
+	const { style, declarations, diagnostics } = settings;
+	if (style !== undefined) {
+		const instead = "The folder is checked and formatted without a style.";
+		await attempt(() =>
+			applyFile(style, "style", instead, async (file) => {
+				await workspace.setStyle(file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined);
+			}),
+		);
+	}
+	if (declarations !== undefined) {
+		f.declarations = declarations;
+		const instead = "The folder is checked against the declarations bundled with the extension.";
+		await attempt(async () => {
 			const server = await getServerSpec(root);
 			f.atelier.server = server;
-			const instead = "The folder is checked against the declarations bundled with the extension.";
-			await applyFile(settings.declarations, "declaration", instead, async (file) => {
-				const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
+			await applyFile(declarations, "declaration", instead, async (file) => {
+				const bytes: Env = file ? await fs.promises.readFile(file) : "latest";
 				// ascot asks the sources in order: the declarations, then the server.
-				await workspace.setEnv([declarations, ...(server ? [traced(f.atelier)] : [])]);
+				await workspace.setEnv([bytes, ...(server ? [traced(f.atelier)] : [])]);
 			});
-		}
+		});
+	}
+	if (diagnostics !== undefined) {
 		// Throws on a value ascot refuses.
-		if (settings.diagnostics !== undefined) await workspace.setDiagnostics([settings.diagnostics]);
-	} catch (error) {
-		connection.console.error(`[ascot] the settings of ${root}: ${error}`);
+		await attempt(() => workspace.setDiagnostics([diagnostics]).then(() => undefined));
 	}
 }
 
 // One after the other, and requests wait for the last: none meets a workspace between two settings.
 let applied: Promise<void> = Promise.resolve();
 
-function settingsChanged({ root, settings }: AscotSettingsChange): void {
+// `settings` is asked when its turn comes: what an earlier change set is then in the root.
+function settingsChanged(root: string, settings: (f: Root) => Partial<AscotSettings>): void {
 	applied = applied.then(async () => {
 		const f = roots.get(root);
 		const workspace = await f?.workspace;
 		if (f && workspace) {
-			await applySettings(root, f, workspace, settings);
+			await applySettings(root, f, workspace, settings(f));
 			connection.languages.diagnostics.refresh();
 			connection.languages.inlayHint.refresh();
 		}
 	});
 }
-connection.onNotification("intersystems/ascot/settingsChange", settingsChanged);
+connection.onNotification("intersystems/ascot/settingsChange", ({ root, settings }: AscotSettingsChange) => {
+	settingsChanged(root, () => settings);
+});
 connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
 	tracing = on;
 });
 
 /** A root's sources are its declarations and then its server: a new server gives them again. */
 export function connectionChanged(): void {
-	for (const [root, f] of roots) settingsChanged({ root, settings: { declarations: f.declarations } });
+	for (const root of roots.keys()) {
+		settingsChanged(root, (f) => ({ declarations: f.declarations }));
+	}
 }
 
 function workspaceOfRoot(root: string): Promise<SyncedWorkspace | undefined> {
@@ -272,10 +315,14 @@ export async function workspaceOfDoc(uri: string): Promise<SyncedWorkspace | und
 // A lone workspace holds about 30 MB with the bundled declarations.
 // Queued with the settings changes, so none meets a workspace half gone.
 export async function closeLone(uri: string): Promise<boolean> {
-	if (!roots.has(uri)) return false;
+	if (!roots.has(uri)) {
+		return false;
+	}
 	await (applied = applied.then(async () => {
 		// Reopened meanwhile.
-		if (documents.get(uri)) return;
+		if (documents.get(uri)) {
+			return;
+		}
 		const workspace = await roots.get(uri)?.workspace;
 		roots.delete(uri);
 		// Rejects once ascot has trapped.

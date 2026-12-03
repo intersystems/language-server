@@ -2559,7 +2559,9 @@ async function memberRows(uri: string, cls: string) {
 	const workspace = await workspaceOfDoc(uri);
 	return ((await workspace?.queryMem(cls, "")) ?? []).flatMap((mem) => {
 		const MemberType = MEMBER_TYPES[mem.kind.tag];
-		if (!MemberType) return [];
+		if (!MemberType) {
+			return [];
+		}
 		const val: { t?: string; collection?: string; normal?: { name: string }[]; variadic?: { name: string } } =
 			"val" in mem.kind && mem.kind.tag != "index" ? mem.kind.val : {};
 		return {

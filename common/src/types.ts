@@ -26,6 +26,7 @@ export interface MakeRESTRequestParams {
 	checksum?: string;
 	params?: any;
 	headers?: Record<string, string>;
+	accept?: number[];
 }
 
 export interface MakeRESTRequestResult {

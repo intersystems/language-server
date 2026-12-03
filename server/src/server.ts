@@ -111,7 +111,9 @@ connection.onInitialized(async () => {
 			{ globPattern: "**/*", kind: WatchKind.Create | WatchKind.Delete },
 		],
 	});
-	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) void workspaceOfDoc(folder.uri);
+	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) {
+		void workspaceOfDoc(folder.uri);
+	}
 });
 
 // In order: a file deleted in one batch and created in the next must end up read.
@@ -120,13 +122,17 @@ connection.onDidChangeWatchedFiles(({ changes }) => {
 	const batch = async () => {
 		let stale = false;
 		for (const { uri } of changes) {
-			if (!uri.startsWith("file:")) continue;
+			if (!uri.startsWith("file:")) {
+				continue;
+			}
 			const workspace = await workspaceOfDoc(uri);
 			const affected = (await workspace?.sync(uri)) ?? [];
 			// ascot names the document itself stale every time.
 			stale ||= affected.some((doc) => doc !== uri && documents.get(doc));
 		}
-		if (stale) connection.languages.diagnostics.refresh();
+		if (stale) {
+			connection.languages.diagnostics.refresh();
+		}
 	};
 	return (watched = watched.then(batch, batch));
 });
@@ -161,11 +167,15 @@ documents.onDidClose(async (e) => {
 	serverSpecs.delete(e.document.uri);
 	languageServerSettings.delete(e.document.uri);
 	// Other files may still use a closed one, so ascot keeps it at its disk text.
-	if (await closeLone(e.document.uri)) return;
+	if (await closeLone(e.document.uri)) {
+		return;
+	}
 	// The disk text may differ from the editor's and stale an open document.
 	const workspace = await workspaceOfDoc(e.document.uri);
 	const affected = (await workspace?.sync(e.document.uri)) ?? [];
-	if (affected.some((doc) => documents.get(doc))) connection.languages.diagnostics.refresh();
+	if (affected.some((doc) => documents.get(doc))) {
+		connection.languages.diagnostics.refresh();
+	}
 });
 
 // The content of a text document has changed. This event is emitted

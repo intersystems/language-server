@@ -11,12 +11,13 @@ export function ascotSettings(root: string): AscotSettings {
 	const config = workspace.getConfiguration(SECTION, uri);
 	// A file is named relative to its folder; a lone document has none.
 	const folder = uri.scheme === "file" && workspace.workspaceFolders?.some((f) => f.uri.toString() === root);
-	const file = (name?: string) => (folder && name ? path.resolve(uri.fsPath, name) : null);
-	return {
-		style: file(config.get<string>("style")),
-		declarations: file(config.get<string>("declarations")),
-		diagnostics: config.get<string>("diagnostics") ?? "",
+	// A setting comes as it is written in settings.json: any JSON value.
+	const text = (key: string) => {
+		const value: unknown = config.get(key);
+		return typeof value === "string" ? value : "";
 	};
+	const file = (key: string) => (folder && text(key) ? path.resolve(uri.fsPath, text(key)) : null);
+	return { style: file("style"), declarations: file("declarations"), diagnostics: text("diagnostics") };
 }
 
 /** For each root a configuration change touches, the settings it changed. */
@@ -25,8 +26,9 @@ export function ascotSettingsChanges(event: ConfigurationChangeEvent): AscotSett
 	const lone = workspace.textDocuments.map((doc) => doc.uri).filter((uri) => !workspace.getWorkspaceFolder(uri));
 	return [...folders, ...lone].flatMap((uri) => {
 		const all = ascotSettings(uri.toString());
-		const keys = (Object.keys(all) as (keyof AscotSettings)[]).filter((key) =>
-			event.affectsConfiguration(`${SECTION}.${key}`, uri),
+		// A lone document has no file setting to change.
+		const keys = (Object.keys(all) as (keyof AscotSettings)[]).filter(
+			(key) => (key === "diagnostics" || folders.includes(uri)) && event.affectsConfiguration(`${SECTION}.${key}`, uri),
 		);
 		return keys.length
 			? [{ root: uri.toString(), settings: Object.fromEntries(keys.map((key) => [key, all[key]])) }]

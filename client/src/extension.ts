@@ -281,7 +281,9 @@ export async function activate(context: ExtensionContext) {
 			for (const change of ascotSettingsChanges(event)) {
 				client.sendNotification("intersystems/ascot/settingsChange", change);
 			}
-			if (event.affectsConfiguration(ASCOT_TRACE)) sendAscotTrace();
+			if (event.affectsConfiguration(ASCOT_TRACE)) {
+				sendAscotTrace();
+			}
 		}),
 		client.onRequest("intersystems/server/resolveFromUri", async (uri) => {
 			const server = await resolveServerSpec(Uri.parse(uri));
@@ -319,6 +321,7 @@ export async function activate(context: ExtensionContext) {
 				args.checksum,
 				args.params,
 				args.headers,
+				args.accept,
 			).then((respdata) => {
 				if (respdata) {
 					// Can't return the entire AxiosResponse object because it's not JSON.stringify-able due to circularity
