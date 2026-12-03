@@ -156,8 +156,6 @@ function synced(workspace: Workspace, rootUri: string): SyncedWorkspace {
  */
 const roots = new Map<string, Promise<SyncedWorkspace | undefined>>();
 
-const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 // Gives a workspace the settings the client resolved for its root. A file that cannot be used counts as none named.
 async function applySettings(
 	rootUri: string,
@@ -168,7 +166,7 @@ async function applySettings(
 		try {
 			await workspace.setStyle(style ? (JSON.parse(await fs.promises.readFile(style, "utf-8")) as Style) : undefined);
 		} catch (error) {
-			void connection.window.showWarningMessage(`ascot cannot use the style file ${style}: ${why(error)}`);
+			void connection.window.showWarningMessage(`ascot cannot use the style file ${style}: ${error}`);
 			await workspace.setStyle(undefined);
 		}
 	}
@@ -181,7 +179,7 @@ async function applySettings(
 			await workspace.setEnv([bytes, ...atelier]);
 		} catch (error) {
 			const file = `the declaration file ${declarations}`;
-			void connection.window.showWarningMessage(`ascot cannot use ${file}: ${why(error)}`);
+			void connection.window.showWarningMessage(`ascot cannot use ${file}: ${error}`);
 			await workspace.setEnv(["latest", ...atelier]);
 		}
 	}
@@ -189,12 +187,12 @@ async function applySettings(
 		try {
 			await workspace.setDiagnostics([diagnostics]);
 		} catch (error) {
-			connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${why(error)}`);
+			connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${error}`);
 		}
 	}
 }
 
-// One after the other, and requests wait for the last: none meets a workspace between two settings.
+// One settings change after the other.
 let applied: Promise<void> = Promise.resolve();
 
 connection.onNotification("intersystems/ascot/settingsChange", ({ rootUri, settings }: AscotSettingsChange) => {
@@ -233,8 +231,5 @@ export async function workspaceOf(uri: string): Promise<SyncedWorkspace | undefi
 			});
 		roots.set(root, workspace);
 	}
-	const ready = await workspace;
-	await applied;
-	// Removed during the wait.
-	return roots.has(root) ? ready : undefined;
+	return workspace;
 }
