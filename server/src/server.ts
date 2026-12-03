@@ -94,6 +94,7 @@ connection.onInitialize(() => {
 				workspaceDiagnostics: false,
 			},
 			inlayHintProvider: true,
+			workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
 		},
 	};
 });
@@ -113,6 +114,15 @@ connection.onInitialized(async () => {
 	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) {
 		void workspaceOf(folder.uri);
 	}
+	connection.workspace.onDidChangeWorkspaceFolders(async ({ added, removed }) => {
+		for (const folder of added) {
+			void workspaceOf(folder.uri);
+		}
+		for (const folder of removed) {
+			const workspace = await workspaceOf(folder.uri);
+			await workspace?.sync(folder.uri);
+		}
+	});
 });
 
 // In order: a file deleted in one batch and created in the next must end up read.
