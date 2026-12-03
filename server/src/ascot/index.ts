@@ -17,27 +17,29 @@ export type { MemberInfo } from "@intersystems-community/ascot";
 
 // When a lookup throws, ascot takes the name on trust.
 class RestAtelier extends Atelier {
-	current?: ServerSpec;
+	private current?: ServerSpec;
+	get server(): ServerSpec {
+		if (!this.current) throw new Error(`no server connection for ${this.folder}`);
+		return this.current;
+	}
+	set server(server: ServerSpec | undefined) {
+		this.current = server;
+	}
 
 	constructor(private readonly folder: string) {
 		super();
 	}
 
-	private server(): ServerSpec {
-		if (!this.current) throw new Error(`no server connection for ${this.folder}`);
-		return this.current;
-	}
-
 	async query(sql: string, params: string[]): Promise<string> {
 		const data = { query: sql, parameters: params };
-		const resp = await makeRESTRequest("POST", 1, "/action/query", this.server(), data);
+		const resp = await makeRESTRequest("POST", 1, "/action/query", this.server, data);
 		const rows = resp?.data?.result?.content;
 		if (!Array.isArray(rows)) throw new Error(resp?.data?.status?.summary || "the REST request failed");
 		return JSON.stringify(rows);
 	}
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
-		const server = this.server();
+		const server = this.server;
 		// Headers even without a version: without them the client fails a 404 when it retries with the credentials.
 		const headers: Record<string, string> = version ? { "if-none-match": version } : {};
 		const resp = await makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers);
@@ -160,7 +162,7 @@ function applySettings(folder: string): Promise<void> {
 
 			const server = await getServerSpec(folder);
 			const declarationsFile = await settingFile(folder, "declarations");
-			f.atelier.current = server;
+			f.atelier.server = server;
 			const at = server && `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}`;
 			const bundled = "The folder is checked against the declarations bundled with the extension.";
 			await applyFile(declarationsFile, "declaration", bundled, async (file) => {
