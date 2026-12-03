@@ -25,7 +25,6 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { indentUnit, INDENT_SETTINGS } from "./indentUnit";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -297,17 +296,6 @@ export async function activate(context: ExtensionContext) {
 				const uri: Uri = objectScriptApi.getUriForDocument(`${cls}.cls`);
 				return uri.toString();
 			});
-		}),
-		client.onRequest(
-			"intersystems/editor/indentUnit",
-			(folder) =>
-				indentUnit((languageId) => workspace.getConfiguration("editor", { uri: Uri.parse(folder), languageId })) ??
-				null,
-		),
-		workspace.onDidChangeConfiguration((event) => {
-			if (INDENT_SETTINGS.some((setting) => event.affectsConfiguration(`editor.${setting}`))) {
-				client.sendNotification("intersystems/editor/indentUnitChange");
-			}
 		}),
 		client.onRequest("intersystems/server/makeRESTRequest", async (args) => {
 			// As of version 2.0.0, REST requests are made on the client side

@@ -296,8 +296,6 @@ connection.onNotification("intersystems/server/connectionChange", () => {
 	refreshSettings();
 });
 
-connection.onNotification("intersystems/editor/indentUnitChange", refreshSettings);
-
 connection.onDocumentSymbol(onDocumentSymbol);
 
 connection.onWorkspaceSymbol(onWorkspaceSymbol);

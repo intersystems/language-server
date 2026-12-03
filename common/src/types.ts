@@ -45,6 +45,4 @@ export interface ProtocolMethods {
 	"intersystems/uri/forTypeHierarchyClasses": (_: string[]) => string[];
 	"intersystems/server/makeRESTRequest": (_: MakeRESTRequestParams) => Promise<MakeRESTRequestResult | undefined>;
 	"intersystems/uri/getText": (_: GetTextParams) => Promise<string[]>;
-	/** null where the user set no indentation for ObjectScript. */
-	"intersystems/editor/indentUnit": (folder: string) => string | null;
 }

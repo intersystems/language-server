@@ -151,11 +151,9 @@ function applySettings(folder: string): Promise<void> {
 		if (!f || !workspace) return;
 		try {
 			const styleFile = await settingFile(folder, "style");
-			// ascot indents the lines formatting adds by this where the style has no `indent.unit`.
-			const unit = styleFile ? await connection.sendRequest("intersystems/editor/indentUnit", folder) : null;
 			await applyFile(styleFile, "style", "The folder is checked and formatted without a style.", async (file) => {
 				const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
-				const stale = await workspace.setStyle(style, unit ?? undefined);
+				const stale = await workspace.setStyle(style);
 				// The first run sets the style before the sources.
 				if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
 			});
