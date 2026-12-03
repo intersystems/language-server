@@ -37,18 +37,10 @@ class RestAtelier extends Atelier {
 	}
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
+		const server = this.server();
 		// Headers even without a version: without them the client fails a 404 when it retries with the credentials.
 		const headers: Record<string, string> = version ? { "if-none-match": version } : {};
-		const resp = await makeRESTRequest(
-			"GET",
-			1,
-			`/doc/${name}`,
-			this.server(),
-			undefined,
-			undefined,
-			undefined,
-			headers,
-		);
+		const resp = await makeRESTRequest("GET", 1, `/doc/${name}`, server, undefined, undefined, undefined, headers);
 		const { content, ts } = resp?.data?.result ?? {};
 		if (resp?.status === 304 || (version && ts === version)) {
 			return { tag: "unchanged" };
@@ -159,7 +151,7 @@ function applySettings(folder: string): Promise<void> {
 		if (!f || !workspace) return;
 		try {
 			const styleFile = await settingFile(folder, "style");
-			// ascot indents the lines a fix adds by this where the style has no `indent.unit`.
+			// ascot indents the lines formatting adds by this where the style has no `indent.unit`.
 			const unit = styleFile ? await connection.sendRequest("intersystems/editor/indentUnit", folder) : null;
 			await applyFile(styleFile, "style", "The folder is checked and formatted without a style.", async (file) => {
 				const style = file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined;
@@ -168,7 +160,6 @@ function applySettings(folder: string): Promise<void> {
 				if (stale.length && f.env !== undefined) connection.languages.diagnostics.refresh();
 			});
 
-			// ascot asks the sources in order: the declarations, then the server.
 			const server = await getServerSpec(folder);
 			const declarationsFile = await settingFile(folder, "declarations");
 			f.atelier.current = server;
@@ -177,14 +168,15 @@ function applySettings(folder: string): Promise<void> {
 			await applyFile(declarationsFile, "declaration", bundled, async (file) => {
 				const key = [file, at].join("\n");
 				if (f.env === key) return;
-				// Requests wait for the first sources, so those stale nothing.
-				const first = f.env === undefined;
 				const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
+				// ascot asks the sources in order: the declarations, then the server.
 				await workspace.setEnv([declarations, ...(server ? [traced(f.atelier)] : [])]);
+				// Requests wait for the first sources, so those stale nothing.
+				if (f.env !== undefined) {
+					connection.languages.diagnostics.refresh();
+					connection.languages.inlayHint.refresh();
+				}
 				f.env = key;
-				if (first) return;
-				connection.languages.diagnostics.refresh();
-				connection.languages.inlayHint.refresh();
 			});
 
 			const filter: unknown = await connection.workspace.getConfiguration({
@@ -224,12 +216,12 @@ export async function workspaceOfDoc(uri: string): Promise<Workspace | undefined
 	await scanned;
 	const open = await connection.workspace.getWorkspaceFolders();
 	const folder = open?.find((f) => uri === f.uri || uri.startsWith(f.uri.endsWith("/") ? f.uri : `${f.uri}/`))?.uri;
-	// Outside the folders, an open class, routine or include file is a workspace of its own.
-	// A diff's old side is not: alone, it would miss its folder's classes.
+	// A diff's old side gets no workspace of its own: alone, it would miss its folder's classes.
 	if (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri))) {
 		const workspace = await workspaceOfFolder(folder ?? uri);
 		await applied;
-		return workspace;
+		// Closed during the wait: its workspace is disposed.
+		return folders.has(folder ?? uri) ? workspace : undefined;
 	} else {
 		return undefined;
 	}
@@ -262,6 +254,7 @@ export async function openDoc(uri: string, text: string, folder?: string): Promi
 		const workspace = await (folder ? workspaceOfFolder(folder) : workspaceOfDoc(uri));
 		return (await workspace?.open(uri, text)) ?? [];
 	} catch (error) {
+		// The callers are event handlers: a rejection there ends the server.
 		console.log(error);
 		return [];
 	}
