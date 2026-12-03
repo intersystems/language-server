@@ -38,7 +38,18 @@ export interface GetTextParams {
 	server: ServerSpec;
 }
 
+/** ascot's settings for a root, as the client resolves them: a file setting is its path, null where none is named. */
+export type AscotSettings = {
+	style: string | null;
+	declarations: string | null;
+	diagnostics: string;
+};
+
+/** The settings a configuration change gave a new value for one root. */
+export type AscotSettingsChange = { root: string; settings: Partial<AscotSettings> };
+
 export interface ProtocolMethods {
+	"intersystems/ascot/settings": (root: string) => AscotSettings;
 	"intersystems/server/resolveFromUri": (_: string) => Promise<ServerSpec | undefined>;
 	"intersystems/uri/localToVirtual": (_: string) => string;
 	"intersystems/uri/forDocument": (_: string) => string | null;

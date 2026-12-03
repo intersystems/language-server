@@ -36,7 +36,7 @@ import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTok
 import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
-import { closeLone, refreshSettings, workspaceOfDoc } from "./ascot";
+import { closeLone, connectionChanged, workspaceOfDoc } from "./ascot";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -111,7 +111,6 @@ connection.onInitialized(async () => {
 			{ globPattern: "**/*", kind: WatchKind.Create | WatchKind.Delete },
 		],
 	});
-	refreshSettings();
 	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) void workspaceOfDoc(folder.uri);
 });
 
@@ -141,7 +140,6 @@ connection.onDidChangeConfiguration(async () => {
 	languageServerSettings.clear();
 	serverSpecs.clear();
 	schemaCaches.clear();
-	await refreshSettings();
 
 	// Refresh the cached configuration settings for all open documents
 	// This is done here because it's more efficient to pack everything into one request to the client
@@ -238,7 +236,7 @@ connection.onNotification("intersystems/server/connectionChange", () => {
 	// Clear all cached server connection info
 	serverSpecs.clear();
 	schemaCaches.clear();
-	refreshSettings();
+	connectionChanged();
 });
 
 connection.onDocumentSymbol(onDocumentSymbol);

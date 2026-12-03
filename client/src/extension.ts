@@ -25,6 +25,7 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
+import { ascotSettings, ascotSettingsChanges } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -269,9 +270,19 @@ export async function activate(context: ExtensionContext) {
 	}
 	await Promise.allSettled(headPromises);
 
+	const ASCOT_TRACE = "intersystems.language-server.trace.ascot";
+	const sendAscotTrace = () =>
+		client.sendNotification("intersystems/ascot/trace", workspace.getConfiguration().get(ASCOT_TRACE) === "on");
 	const textDecoder = new TextDecoder();
 	context.subscriptions.push(
 		// Register custom request handlers
+		client.onRequest("intersystems/ascot/settings", ascotSettings),
+		workspace.onDidChangeConfiguration((event) => {
+			for (const change of ascotSettingsChanges(event)) {
+				client.sendNotification("intersystems/ascot/settingsChange", change);
+			}
+			if (event.affectsConfiguration(ASCOT_TRACE)) sendAscotTrace();
+		}),
 		client.onRequest("intersystems/server/resolveFromUri", async (uri) => {
 			const server = await resolveServerSpec(Uri.parse(uri));
 			return server && withoutCredentials(server);
@@ -375,6 +386,7 @@ export async function activate(context: ExtensionContext) {
 
 	// Start the client. This will also launch the server
 	await client.start();
+	sendAscotTrace();
 
 	const workbenchConfig = workspace.getConfiguration("workbench");
 	if (
