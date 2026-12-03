@@ -111,43 +111,30 @@ async function sourceFiles(fsPath: string): Promise<string[]> {
 	}
 }
 
-// `forget` takes the workspace out of the table of roots.
-function synced(workspace: Workspace, rootUri: string, forget: () => void): SyncedWorkspace {
-	const sync = async (uri: string): Promise<string[]> => {
-		const text = documents.get(uri)?.getText();
-		const folders = uri === rootUri ? await connection.workspace.getWorkspaceFolders() : undefined;
+/** The text of every class, routine and include file at or under a uri: the disk's, and the editor's where it has one open. */
+async function sourceTexts(uri: string): Promise<Map<string, string>> {
+	const { scheme, fsPath } = URI.parse(uri);
+	const texts = new Map<string, string>();
+	for (const file of scheme === "file" ? await sourceFiles(fsPath) : []) {
+		const text = await fs.promises.readFile(file, "utf-8").catch(() => undefined);
 		if (text !== undefined) {
-			return workspace.open(uri, text);
-		} else if (uri === rootUri && !folders?.some((folder) => folder.uri === uri)) {
-			// The root is gone: its document was closed, or its folder left the window.
-			// ascot's package lets go of a workspace once its checks are done; then it is collected.
-			forget();
-			return [];
-		} else {
-			const { scheme, fsPath } = URI.parse(uri);
-			const files = scheme === "file" ? await sourceFiles(fsPath) : [];
-			// `open` replaces a document: close only what the disk no longer has at the uri.
-			const stale = files.includes(fsPath) ? [] : await workspace.close(uri);
-			for (const file of files) {
-				const fileUri = URI.file(file).toString();
-				const text = await fs.promises.readFile(file, "utf-8").catch(() => undefined);
-				// The editor's text wins, also for a file opened during the read.
-				if (text !== undefined && !documents.get(fileUri)) {
-					stale.push(...(await workspace.open(fileUri, text)));
-				}
-			}
-			// Closing a directory closed the editor's documents under it too.
-			for (const doc of documents.all()) {
-				if (doc.uri.startsWith(`${uri}/`)) {
-					stale.push(...(await workspace.open(doc.uri, doc.getText())));
-				}
-			}
-			return stale;
+			texts.set(URI.file(file).toString(), text);
 		}
-	};
-	return new Proxy(workspace as unknown as SyncedWorkspace, {
-		get: (target, prop, receiver) => (prop === "sync" ? sync : Reflect.get(target, prop, receiver)),
-	});
+	}
+	// After the reads: the editor's text wins, also for a file opened meanwhile.
+	for (const doc of documents.all()) {
+		if (doc.uri === uri || doc.uri.startsWith(`${uri}/`)) {
+			texts.set(doc.uri, doc.getText());
+		}
+	}
+	return texts;
+}
+
+/** The workspace folder that is, or holds, a uri. */
+async function folderOf(uri: string): Promise<string | undefined> {
+	const folders = (await connection.workspace.getWorkspaceFolders()) ?? [];
+	const holds = (folder: string) => uri === folder || uri.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+	return folders.find((folder) => holds(folder.uri))?.uri;
 }
 
 // Gives a workspace the settings the client resolved for its root. A file that cannot be used counts as none named.
@@ -212,24 +199,44 @@ connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
 export const workspaceOf = (() => {
 	const roots = new Map<string, Promise<SyncedWorkspace | undefined>>();
 	return async (uri: string): Promise<SyncedWorkspace | undefined> => {
-		const folder = (await connection.workspace.getWorkspaceFolders())?.find(
-			(folder) => uri === folder.uri || uri.startsWith(folder.uri.endsWith("/") ? folder.uri : `${folder.uri}/`),
-		)?.uri;
+		const folder = await folderOf(uri);
 		// A document outside every folder is its own root.
 		const root = folder ?? uri;
 		let workspace = roots.get(root);
 		if (!workspace && (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri)))) {
-			workspace = createWorkspace()
-				.then(async (ascot) => {
-					const workspace = synced(traced(ascot), root, () => roots.delete(root));
+			workspace = (async () => {
+				try {
+					const ascot = traced(await createWorkspace());
+					const sync = async (uri: string): Promise<string[]> => {
+						const text = documents.get(uri)?.getText();
+						if (text !== undefined) {
+							return ascot.open(uri, text);
+						} else if (uri === root && (await folderOf(root)) !== root) {
+							// The root is gone: its document was closed, or its folder left the window.
+							// ascot's package lets go of a workspace once its checks are done; then it is collected.
+							roots.delete(root);
+							return [];
+						} else {
+							const texts = await sourceTexts(uri);
+							// `open` replaces a document: close only where nothing is at the uri itself any more.
+							const stale = texts.has(uri) ? [] : await ascot.close(uri);
+							for (const [source, text] of texts) {
+								stale.push(...(await ascot.open(source, text)));
+							}
+							return stale;
+						}
+					};
+					const workspace = new Proxy(ascot as unknown as SyncedWorkspace, {
+						get: (target, prop, receiver) => (prop === "sync" ? sync : Reflect.get(target, prop, receiver)),
+					});
 					await applySettings(root, workspace, await connection.sendRequest("intersystems/ascot/settings", root));
-					await workspace.sync(root);
+					await sync(root);
 					return workspace;
-				})
-				.catch((error) => {
+				} catch (error) {
 					connection.console.error(`[ascot] unavailable for ${root}: ${error}`);
 					return undefined;
-				});
+				}
+			})();
 			roots.set(root, workspace);
 		}
 		return workspace;
