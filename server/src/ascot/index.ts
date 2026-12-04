@@ -131,62 +131,21 @@ async function createWorkspaceViaLS(
 	folderPath: string | undefined,
 	removeRoot: () => void,
 ): Promise<WorkspaceViaLS | undefined> {
-	/** A document's text: the editor's where it has the document open, else the disk's; none where neither has it. */
-	async function textOf(uri: string): Promise<string | undefined> {
-		const { scheme, fsPath } = URI.parse(uri);
-		const onDisk =
-			documents.get(uri) || scheme !== "file"
-				? undefined
-				: await fs.promises.readFile(fsPath, "utf-8").catch(() => undefined);
-		// After the read: the editor's text wins, also for a document opened meanwhile.
-		return documents.get(uri)?.getText() ?? onDisk;
-	}
-
-	/** The documents at or under a uri: the class, routine and include files on disk, and what the editor has open. */
-	async function documentUrisUnder(uri: string): Promise<string[]> {
-		// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
-		async function sourcePaths(fsPath: string): Promise<string[]> {
-			const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
-			// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
-			if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
-				const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
-				const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
-				const filePaths = stat?.isFile()
-					? [fsPath]
-					: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-				return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
-			} else {
-				return [];
-			}
-		}
-
-		if (documents.get(uri)) {
-			// A document the editor has open: nothing is under it, and the disk need not be asked.
-			return [uri];
-		} else {
-			const { scheme, fsPath } = URI.parse(uri);
-			const onDisk =
-				scheme === "file" ? (await sourcePaths(fsPath)).map((sourcePath) => URI.file(sourcePath).toString()) : [];
-			const inEditor = documents.keys().filter((docUri) => docUri.startsWith(`${uri}/`));
-			return [...new Set([...onDisk, ...inEditor])];
-		}
-	}
-
 	try {
 		const ascot = traced(await createWorkspace());
 		const filePathOf = (fileName: string) => (folderPath && fileName ? path.resolve(folderPath, fileName) : undefined);
 		// ascot's environment is the declarations and then the server, set together: each is kept for when the other changes.
-		let declarationsName = "";
+		let declarations = "";
 		let server: ServerSpec | undefined;
 		const setEnv = async () => {
-			const filePath = filePathOf(declarationsName);
+			const filePath = filePathOf(declarations);
 			// ascot asks the sources in order: the declarations, then the server.
-			const withServer = (declarations: Env) => [declarations, ...(server ? [traced(new AtelierViaLS(server))] : [])];
+			const atelier = server ? [traced(new AtelierViaLS(server))] : [];
 			try {
-				await ascot.setEnv(withServer(filePath ? await fs.promises.readFile(filePath) : "latest"));
+				await ascot.setEnv([filePath ? await fs.promises.readFile(filePath) : "latest", ...atelier]);
 			} catch (error) {
 				void connection.window.showWarningMessage(`ascot cannot use the declaration file ${filePath}: ${error}`);
-				await ascot.setEnv(withServer("latest"));
+				await ascot.setEnv(["latest", ...atelier]);
 			}
 		};
 		const workspace: WorkspaceViaLS = Object.assign(Object.create(ascot), {
@@ -223,7 +182,7 @@ async function createWorkspaceViaLS(
 				}
 			},
 			async setDeclarations(fileName: string): Promise<void> {
-				declarationsName = fileName;
+				declarations = fileName;
 				await setEnv();
 			},
 			async setServer(): Promise<void> {
@@ -241,8 +200,7 @@ async function createWorkspaceViaLS(
 		const settings: Record<string, unknown> =
 			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section: ASCOT_SECTION })) ?? {};
 		await workspace.setStyle(String(settings.style ?? ""));
-		// Both before the first environment.
-		server = await getServerSpec(rootUri);
+		await workspace.setServer();
 		await workspace.setDeclarations(String(settings.declarations ?? ""));
 		await workspace.setDiagnostics(String(settings.diagnostics ?? ""));
 		await workspace.sync(rootUri);
@@ -250,6 +208,45 @@ async function createWorkspaceViaLS(
 	} catch (error) {
 		connection.console.error(`[ascot] unavailable for ${rootUri}: ${error}`);
 		return undefined;
+	}
+}
+
+/** A document's text: the editor's where it has the document open, else the disk's; none where neither has it. */
+async function textOf(uri: string): Promise<string | undefined> {
+	const { scheme, fsPath } = URI.parse(uri);
+	return (
+		documents.get(uri)?.getText() ??
+		(scheme === "file" ? await fs.promises.readFile(fsPath, "utf-8").catch(() => undefined) : undefined)
+	);
+}
+
+/** The documents at or under a uri: the class, routine and include files on disk, and what the editor has open. */
+async function documentUrisUnder(uri: string): Promise<string[]> {
+	// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
+	async function sourcePaths(fsPath: string): Promise<string[]> {
+		const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
+		// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
+		if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
+			const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
+			const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
+			const filePaths = stat?.isFile()
+				? [fsPath]
+				: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+			return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
+		} else {
+			return [];
+		}
+	}
+
+	if (documents.get(uri)) {
+		// A document the editor has open: nothing is under it, and the disk need not be asked.
+		return [uri];
+	} else {
+		const { scheme, fsPath } = URI.parse(uri);
+		const onDisk =
+			scheme === "file" ? (await sourcePaths(fsPath)).map((sourcePath) => URI.file(sourcePath).toString()) : [];
+		const inEditor = documents.keys().filter((docUri) => docUri.startsWith(`${uri}/`));
+		return [...new Set([...onDisk, ...inEditor])];
 	}
 }
 
