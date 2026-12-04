@@ -28,7 +28,7 @@ import {
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import { ASCOT_SECTION, ASCOT_SETTING_NAMES } from "../../common/out/types";
-import type { ClientNotifications, ServerSpec, ProtocolMethods } from "../../common/out/types";
+import type { ClientNotifications, ServerSpec, ProtocolMethods, AscotChange } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
 import { BasicAuthorization } from "@intersystems-community/intersystems-servermanager";
 
@@ -187,7 +187,7 @@ export async function activate(context: ExtensionContext) {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
 		for (const rootUri of ascotRootUris()) {
-			client.sendNotification("intersystems/ascot/change", { rootUri: rootUri.toString(), name: "server" });
+			client.sendNotification("intersystems/ascot/change", { rootUri: rootUri.toString(), server: null });
 		}
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
@@ -292,16 +292,17 @@ export async function activate(context: ExtensionContext) {
 		// Register custom request handlers
 		workspace.onDidChangeConfiguration((event) => {
 			for (const rootUri of ascotRootUris()) {
+				let change: AscotChange | undefined;
 				for (const name of ASCOT_SETTING_NAMES) {
 					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
 						const value: unknown = workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name);
+						change ??= { rootUri: rootUri.toString() };
 						// settings.json may hold any JSON value where a text is expected.
-						client.sendNotification("intersystems/ascot/change", {
-							rootUri: rootUri.toString(),
-							name,
-							value: typeof value === "string" ? value : "",
-						});
+						change[name] = typeof value === "string" ? value : "";
 					}
+				}
+				if (change) {
+					client.sendNotification("intersystems/ascot/change", change);
 				}
 			}
 			if (event.affectsConfiguration(ASCOT_TRACE_SETTING)) {

@@ -42,13 +42,17 @@ export interface GetTextParams {
 export const ASCOT_SECTION = "intersystems.language-server.ascot";
 export const ASCOT_SETTING_NAMES = ["style", "declarations", "diagnostics"] as const;
 
-/**
- * Something ascot depends on has changed for one root. `rootUri` is the uri of a workspace folder, or of a document
- * open outside every folder. A setting comes with its `value` as written, "" where none. `server` is the root's
- * server connection: the server asks for the new one itself.
- */
-export type AscotChange =
-	{ rootUri: string; name: (typeof ASCOT_SETTING_NAMES)[number]; value: string } | { rootUri: string; name: "server" };
+/** What has changed for one root of ascot's: each field that is present. */
+export interface AscotChange {
+	/** The uri of a workspace folder, or of a document open outside every folder. */
+	rootUri: string;
+	/** A setting's new value as written, "" where none. */
+	style?: string;
+	declarations?: string;
+	diagnostics?: string;
+	// The ascot side reads the latest server state itself, so it only needs to know that a change happened.
+	server?: null;
+}
 
 /** What the client tells the server: each notification from its parameter to no answer. */
 export interface ClientNotifications {

@@ -279,13 +279,16 @@ connection.onNotification(
 	sequential("[ascot] a change", async (change) => {
 		const workspace = await workspaceOf(change.rootUri);
 		if (workspace) {
-			if (change.name === "style") {
-				await workspace.setStyle(change.value);
-			} else if (change.name === "declarations") {
-				await workspace.setDeclarations(change.value);
-			} else if (change.name === "diagnostics") {
-				await workspace.setDiagnostics(change.value);
-			} else {
+			if (change.style !== undefined) {
+				await workspace.setStyle(change.style);
+			}
+			if (change.declarations !== undefined) {
+				await workspace.setDeclarations(change.declarations);
+			}
+			if (change.diagnostics !== undefined) {
+				await workspace.setDiagnostics(change.diagnostics);
+			}
+			if (change.server !== undefined) {
 				await workspace.setServer();
 			}
 			connection.languages.diagnostics.refresh();
