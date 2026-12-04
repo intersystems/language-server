@@ -25,7 +25,7 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { ASCOT_SECTION, ascotSettingsChanges } from "./ascotSettings";
+import { ASCOT_SECTION, ASCOT_SETTING_NAMES, ascotRootUris, ascotSetting } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ClientNotifications, ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -180,8 +180,8 @@ export async function activate(context: ExtensionContext) {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
 		// A root's sources are its declarations and then its server: with a new server it gets them again.
-		for (const change of ascotSettingsChanges((name) => name === "declarations")) {
-			client.sendNotification("intersystems/ascot/settingsChange", change);
+		for (const rootUri of ascotRootUris()) {
+			client.sendNotification("intersystems/ascot/settingChange", ascotSetting(rootUri, "declarations"));
 		}
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
@@ -285,11 +285,12 @@ export async function activate(context: ExtensionContext) {
 	context.subscriptions.push(
 		// Register custom request handlers
 		workspace.onDidChangeConfiguration((event) => {
-			const changes = ascotSettingsChanges((name, rootUri) =>
-				event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri),
-			);
-			for (const change of changes) {
-				client.sendNotification("intersystems/ascot/settingsChange", change);
+			for (const rootUri of ascotRootUris()) {
+				for (const name of ASCOT_SETTING_NAMES) {
+					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
+						client.sendNotification("intersystems/ascot/settingChange", ascotSetting(rootUri, name));
+					}
+				}
 			}
 			if (event.affectsConfiguration(ASCOT_TRACE_SETTING)) {
 				sendAscotTrace();

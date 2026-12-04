@@ -9,7 +9,6 @@ import {
 import { connection, documents } from "../utils/variables";
 import { getServerSpec, makeRESTRequest, sequential } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
-import type { AscotSettingsChange } from "../../../common/out/types";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { URI } from "vscode-uri";
@@ -263,19 +262,16 @@ export const workspaceOf = (() => {
 })();
 
 connection.onNotification(
-	"intersystems/ascot/settingsChange",
-	sequential("[ascot] a settings change", async ({ rootUri, settings }: AscotSettingsChange) => {
-		const { style, declarations, diagnostics } = settings;
+	"intersystems/ascot/settingChange",
+	sequential("[ascot] a setting change", async ({ rootUri, name, value }) => {
 		const workspace = await workspaceOf(rootUri);
 		if (workspace) {
-			if (style !== undefined) {
-				await workspace.setStyle(style);
-			}
-			if (declarations !== undefined) {
-				await workspace.setEnv(declarations);
-			}
-			if (diagnostics !== undefined) {
-				await workspace.setDiagnostics(diagnostics);
+			if (name === "style") {
+				await workspace.setStyle(value);
+			} else if (name === "declarations") {
+				await workspace.setEnv(value);
+			} else {
+				await workspace.setDiagnostics(value);
 			}
 			connection.languages.diagnostics.refresh();
 			connection.languages.inlayHint.refresh();
