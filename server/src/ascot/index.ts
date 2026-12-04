@@ -147,18 +147,14 @@ async function createWorkspaceViaLS(
 			async sync(uri: string): Promise<string[]> {
 				if (uri === rootUri && !documents.get(uri) && (await folderUriOf(uri)) !== uri) {
 					// The root is gone: its document was closed, or its folder left the window.
-					// ascot's package lets go of a workspace once its checks are done; then it is collected.
 					removeRoot();
 					return [];
 				} else {
-					const documentUris = await documentUrisUnder(uri);
+					const texts = await documentTextsUnder(uri);
 					// `open` replaces a document: close only where nothing is at the uri itself any more.
-					const stale = documentUris.includes(uri) ? [] : await ascot.close(uri);
-					for (const documentUri of documentUris) {
-						const text = await textOf(documentUri);
-						if (text !== undefined) {
-							stale.push(...(await ascot.open(documentUri, text)));
-						}
+					const stale = texts.has(uri) ? [] : await ascot.close(uri);
+					for (const [documentUri, text] of texts) {
+						stale.push(...(await ascot.open(documentUri, text)));
 					}
 					return stale;
 				}
@@ -204,21 +200,16 @@ async function createWorkspaceViaLS(
 	}
 }
 
-/** A document's text: the editor's where it has the document open, else the disk's; none where neither has it. */
-async function textOf(uri: string): Promise<string | undefined> {
-	const { scheme, fsPath } = URI.parse(uri);
-	return (
-		documents.get(uri)?.getText() ??
-		(scheme === "file" ? await fs.promises.readFile(fsPath, "utf-8").catch(() => undefined) : undefined)
-	);
-}
-
-/** The documents at or under a uri: the class, routine and include files on disk, and what the editor has open. */
-async function documentUrisUnder(uri: string): Promise<string[]> {
-	const documentUris = new Set<string>();
-	if (documents.get(uri)) {
+/**
+ * By uri, the text of each document at or under a uri: the class, routine and include files on disk, and what the
+ * editor has open, whose text wins.
+ */
+async function documentTextsUnder(uri: string): Promise<Map<string, string>> {
+	const texts = new Map<string, string>();
+	const document = documents.get(uri);
+	if (document) {
 		// A document the editor has open: nothing is under it, and the disk need not be asked.
-		documentUris.add(uri);
+		texts.set(uri, document.getText());
 	} else {
 		const { scheme, fsPath } = URI.parse(uri);
 		const listed = scheme === "file" ? await fs.promises.readdir(path.dirname(fsPath)).catch(() => []) : [];
@@ -231,18 +222,21 @@ async function documentUrisUnder(uri: string): Promise<string[]> {
 				? [fsPath]
 				: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 			for (const filePath of filePaths) {
-				if (/\.(cls|mac|int|inc)$/i.test(filePath)) {
-					documentUris.add(URI.file(filePath).toString());
+				const text = /\.(cls|mac|int|inc)$/i.test(filePath)
+					? await fs.promises.readFile(filePath, "utf-8").catch(() => undefined)
+					: undefined;
+				if (text !== undefined) {
+					texts.set(URI.file(filePath).toString(), text);
 				}
 			}
 		}
-		for (const docUri of documents.keys()) {
-			if (docUri.startsWith(`${uri}/`)) {
-				documentUris.add(docUri);
+		for (const open of documents.all()) {
+			if (open.uri.startsWith(`${uri}/`)) {
+				texts.set(open.uri, open.getText());
 			}
 		}
 	}
-	return [...documentUris];
+	return texts;
 }
 
 /**
