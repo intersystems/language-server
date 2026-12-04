@@ -25,9 +25,9 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { ASCOT_SECTION, ASCOT_SETTING_NAMES, ascotRootUris, ascotSetting } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
+import { ASCOT_SECTION, ASCOT_SETTING_NAMES } from "../../common/out/types";
 import type { ClientNotifications, ServerSpec, ProtocolMethods } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
 import { BasicAuthorization } from "@intersystems-community/intersystems-servermanager";
@@ -119,6 +119,13 @@ function withoutCredentials(server: ServerSpec): ServerSpec {
 /** `server` with the credentials `resolvedServerSpecs` holds for it, for making a request on the language server's behalf. */
 function withCredentials(server: ServerSpec): ServerSpec {
 	return { ...server, credentials: resolvedServerSpecs.list(server)[0]?.credentials };
+}
+
+/** ascot's roots: each workspace folder, and each document open outside every folder. */
+function ascotRootUris(): Uri[] {
+	const folderUris = (workspace.workspaceFolders ?? []).map((folder) => folder.uri);
+	const outsideUris = workspace.textDocuments.map((doc) => doc.uri).filter((uri) => !workspace.getWorkspaceFolder(uri));
+	return [...folderUris, ...outsideUris];
 }
 
 export async function activate(context: ExtensionContext) {
@@ -287,7 +294,13 @@ export async function activate(context: ExtensionContext) {
 			for (const rootUri of ascotRootUris()) {
 				for (const name of ASCOT_SETTING_NAMES) {
 					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
-						client.sendNotification("intersystems/ascot/change", ascotSetting(rootUri, name));
+						const value: unknown = workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name);
+						// settings.json may hold any JSON value where a text is expected.
+						client.sendNotification("intersystems/ascot/change", {
+							rootUri: rootUri.toString(),
+							name,
+							value: typeof value === "string" ? value : "",
+						});
 					}
 				}
 			}

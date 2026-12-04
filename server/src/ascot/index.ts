@@ -9,6 +9,7 @@ import {
 import { connection, documents } from "../utils/variables";
 import { getServerSpec, makeRESTRequest, sequential } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
+import { ASCOT_SECTION } from "../../../common/out/types";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { URI } from "vscode-uri";
@@ -238,9 +239,8 @@ async function createWorkspaceViaLS(
 			},
 		} satisfies ViaLS & { open: undefined; close: undefined });
 		// settings.json may hold any JSON value where a text is expected.
-		const section = "intersystems.language-server.ascot";
 		const settings: Record<string, unknown> =
-			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section })) ?? {};
+			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section: ASCOT_SECTION })) ?? {};
 		const asText = (value: unknown) => (typeof value === "string" ? value : "");
 		await workspace.setStyle(asText(settings.style));
 		// Both before the first environment.

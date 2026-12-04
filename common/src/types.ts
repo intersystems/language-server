@@ -38,14 +38,17 @@ export interface GetTextParams {
 	server: ServerSpec;
 }
 
+/** The section of ascot's settings, and the settings in it that are given to a root. */
+export const ASCOT_SECTION = "intersystems.language-server.ascot";
+export const ASCOT_SETTING_NAMES = ["style", "declarations", "diagnostics"] as const;
+
 /**
  * Something ascot depends on has changed for one root. `rootUri` is the uri of a workspace folder, or of a document
- * open outside every folder. A setting comes with its `value`: `intersystems.language-server.ascot.<name>` as
- * written, "" where none. `server` is the root's server connection: the server asks for the new one itself.
+ * open outside every folder. A setting comes with its `value` as written, "" where none. `server` is the root's
+ * server connection: the server asks for the new one itself.
  */
 export type AscotChange =
-	| { rootUri: string; name: "style" | "declarations" | "diagnostics"; value: string }
-	| { rootUri: string; name: "server" };
+	{ rootUri: string; name: (typeof ASCOT_SETTING_NAMES)[number]; value: string } | { rootUri: string; name: "server" };
 
 /** What the client tells the server: each notification from its parameter to no answer. */
 export interface ClientNotifications {
