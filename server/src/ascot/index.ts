@@ -238,15 +238,13 @@ async function createWorkspaceViaLS(
 				}
 			},
 		} satisfies ViaLS & { open: undefined; close: undefined });
-		// settings.json may hold any JSON value where a text is expected.
 		const settings: Record<string, unknown> =
 			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section: ASCOT_SECTION })) ?? {};
-		const asText = (value: unknown) => (typeof value === "string" ? value : "");
-		await workspace.setStyle(asText(settings.style));
+		await workspace.setStyle(String(settings.style ?? ""));
 		// Both before the first environment.
 		server = await getServerSpec(rootUri);
-		await workspace.setDeclarations(asText(settings.declarations));
-		await workspace.setDiagnostics(asText(settings.diagnostics));
+		await workspace.setDeclarations(String(settings.declarations ?? ""));
+		await workspace.setDiagnostics(String(settings.diagnostics ?? ""));
 		await workspace.sync(rootUri);
 		return workspace;
 	} catch (error) {

@@ -295,10 +295,8 @@ export async function activate(context: ExtensionContext) {
 				let change: AscotChange | undefined;
 				for (const name of ASCOT_SETTING_NAMES) {
 					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
-						const value: unknown = workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name);
 						change ??= { rootUri: rootUri.toString() };
-						// settings.json may hold any JSON value where a text is expected.
-						change[name] = typeof value === "string" ? value : "";
+						change[name] = String(workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name) ?? "");
 					}
 				}
 				if (change) {
