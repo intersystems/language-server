@@ -215,32 +215,34 @@ async function textOf(uri: string): Promise<string | undefined> {
 
 /** The documents at or under a uri: the class, routine and include files on disk, and what the editor has open. */
 async function documentUrisUnder(uri: string): Promise<string[]> {
-	// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
-	async function sourcePaths(fsPath: string): Promise<string[]> {
-		const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
+	const documentUris = new Set<string>();
+	if (documents.get(uri)) {
+		// A document the editor has open: nothing is under it, and the disk need not be asked.
+		documentUris.add(uri);
+	} else {
+		const { scheme, fsPath } = URI.parse(uri);
+		const listed = scheme === "file" ? await fs.promises.readdir(path.dirname(fsPath)).catch(() => []) : [];
 		// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
 		if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
 			const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
 			const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
+			// A link counts as no file.
 			const filePaths = stat?.isFile()
 				? [fsPath]
 				: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-			return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
-		} else {
-			return [];
+			for (const filePath of filePaths) {
+				if (/\.(cls|mac|int|inc)$/i.test(filePath)) {
+					documentUris.add(URI.file(filePath).toString());
+				}
+			}
+		}
+		for (const docUri of documents.keys()) {
+			if (docUri.startsWith(`${uri}/`)) {
+				documentUris.add(docUri);
+			}
 		}
 	}
-
-	if (documents.get(uri)) {
-		// A document the editor has open: nothing is under it, and the disk need not be asked.
-		return [uri];
-	} else {
-		const { scheme, fsPath } = URI.parse(uri);
-		const onDisk =
-			scheme === "file" ? (await sourcePaths(fsPath)).map((sourcePath) => URI.file(sourcePath).toString()) : [];
-		const inEditor = documents.keys().filter((docUri) => docUri.startsWith(`${uri}/`));
-		return [...new Set([...onDisk, ...inEditor])];
-	}
+	return [...documentUris];
 }
 
 /**
