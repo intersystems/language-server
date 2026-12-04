@@ -108,7 +108,7 @@ type ViaLS = {
 /** ascot's workspace adapted to the language server */
 export type WorkspaceViaLS = Omit<Workspace, keyof ViaLS | "open" | "close"> & ViaLS;
 
-/** The uri of the workspace folder that is, or holds, a uri, as VS Code resolves it. */
+/** The uri of the workspace folder that is, or holds, a uri, as VS Code resolves it; none for a uri outside every folder. */
 async function folderUriOf(uri: string): Promise<string | undefined> {
 	return (await connection.sendRequest("intersystems/uri/workspaceFolder", uri)) ?? undefined;
 }
