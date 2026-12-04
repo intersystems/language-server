@@ -19,7 +19,7 @@ export const parsedDocuments: Map<string, compressedline[] | undefined> = new Ma
 export const connection: Omit<Connection, "sendRequest" | "onNotification"> & {
 	onNotification<K extends keyof ClientNotifications>(
 		method: K,
-		handler: (params: ClientNotifications[K]) => void | Promise<void>,
+		handler: (...params: Parameters<ClientNotifications[K]>) => void | Promise<void>,
 	): Disposable;
 	sendRequest<K extends keyof ProtocolMethods>(
 		method: K,

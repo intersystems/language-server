@@ -39,7 +39,7 @@ export let client: {
 	): Disposable;
 	sendNotification<K extends keyof ClientNotifications>(
 		method: K,
-		...params: ClientNotifications[K] extends undefined ? [] : [ClientNotifications[K]]
+		...params: Parameters<ClientNotifications[K]>
 	): Promise<void>;
 } & Omit<LanguageClient, "onRequest" | "sendNotification">;
 

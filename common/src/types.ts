@@ -44,12 +44,12 @@ export type AscotSettings = { style: string; declarations: string; diagnostics: 
 /** The ascot settings of one root that have a new value. `rootUri` is the uri of a workspace folder, or of a document open outside every folder. */
 export type AscotSettingsChange = { rootUri: string; settings: Partial<AscotSettings> };
 
-/** What the client tells the server, expecting no answer: each method with what it carries. */
+/** What the client tells the server: each notification from its parameter to no answer. */
 export interface ClientNotifications {
-	"intersystems/server/connectionChange": undefined;
-	"intersystems/server/passwordChange": string;
-	"intersystems/ascot/settingsChange": AscotSettingsChange;
-	"intersystems/ascot/trace": boolean;
+	"intersystems/server/connectionChange": () => void;
+	"intersystems/server/passwordChange": (serverName: string) => void;
+	"intersystems/ascot/settingsChange": (change: AscotSettingsChange) => void;
+	"intersystems/ascot/trace": (on: boolean) => void;
 }
 
 /** What the server asks the client: each method from its parameter to its answer. */
