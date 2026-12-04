@@ -25,7 +25,7 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { ascotSettings, ascotSettingsChanges, ascotSourcesChanges } from "./ascotSettings";
+import { ascotSettingsChanges } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -175,7 +175,8 @@ export async function activate(context: ExtensionContext) {
 	objectScriptApi.onDidChangeConnection()(() => {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
-		for (const change of ascotSourcesChanges()) {
+		// A root's sources are its declarations and then its server: with a new server it gets them again.
+		for (const change of ascotSettingsChanges((key) => key === "declarations")) {
 			client.sendNotification("intersystems/ascot/settingsChange", change);
 		}
 	});
@@ -279,9 +280,11 @@ export async function activate(context: ExtensionContext) {
 	const textDecoder = new TextDecoder();
 	context.subscriptions.push(
 		// Register custom request handlers
-		client.onRequest("intersystems/ascot/settings", ascotSettings),
 		workspace.onDidChangeConfiguration((event) => {
-			for (const change of ascotSettingsChanges(event)) {
+			const changes = ascotSettingsChanges((key, root) =>
+				event.affectsConfiguration(`intersystems.language-server.ascot.${key}`, root),
+			);
+			for (const change of changes) {
 				client.sendNotification("intersystems/ascot/settingsChange", change);
 			}
 			if (event.affectsConfiguration(ASCOT_TRACE)) {

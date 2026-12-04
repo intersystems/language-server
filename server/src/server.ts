@@ -37,6 +37,7 @@ import { onReferences } from "./providers/references";
 import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
 import { onInlayHint } from "./providers/inlayHint";
 import { workspaceOf } from "./ascot";
+import { sequential } from "./utils/functions";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -125,10 +126,9 @@ connection.onInitialized(async () => {
 	});
 });
 
-// In order: a file deleted in one batch and created in the next must end up read.
-let watched: Promise<void> = Promise.resolve();
-connection.onDidChangeWatchedFiles(({ changes }) => {
-	const batch = async () => {
+// A file deleted in one event and created in the next must end up read.
+connection.onDidChangeWatchedFiles(
+	sequential("[ascot] a change on disk", async ({ changes }) => {
 		let stale = false;
 		for (const { uri } of changes) {
 			if (!uri.startsWith("file:")) {
@@ -142,9 +142,8 @@ connection.onDidChangeWatchedFiles(({ changes }) => {
 		if (stale) {
 			connection.languages.diagnostics.refresh();
 		}
-	};
-	return (watched = watched.then(batch, batch));
-});
+	}),
+);
 
 connection.onExit(() => {
 	process.exit();

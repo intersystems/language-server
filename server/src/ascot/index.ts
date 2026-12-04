@@ -7,9 +7,9 @@ import {
 	type Workspace,
 } from "@intersystems-community/ascot";
 import { connection, documents } from "../utils/variables";
-import { getServerSpec, makeRESTRequest } from "../utils/functions";
+import { getServerSpec, makeRESTRequest, sequential } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
-import type { AscotSettings, AscotSettingsChange } from "../../../common/out/types";
+import type { AscotSettingsChange } from "../../../common/out/types";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { URI } from "vscode-uri";
@@ -89,10 +89,16 @@ function traced<T extends object>(target: T): T {
 	});
 }
 
-/** ascot's workspace with `sync` in place of `open` and `close`. */
-export type SyncedWorkspace = Omit<Workspace, "open" | "close"> & {
-	/** Brings ascot's copy of a file, or of every file under a directory, up to date; the uris now stale. */
+/** ascot's workspace adapted to the language server: what to open, and what a setting means, are found here. */
+export type WorkspaceViaLS = Omit<Workspace, "open" | "close" | "setStyle" | "setEnv" | "setDiagnostics"> & {
+	/** Brings a document or folder up to date; replaces `open` and `close`. */
 	sync(uri: string): Promise<string[]>;
+	/** `file` is the value of `intersystems.language-server.ascot.style`. */
+	setStyle(file: string): Promise<void>;
+	/** `file` is the value of `intersystems.language-server.ascot.declarations`. */
+	setEnv(file: string): Promise<void>;
+	/** `filter` is the value of `intersystems.language-server.ascot.diagnostics`. */
+	setDiagnostics(filter: string): Promise<void>;
 };
 
 // The class, routine and include files at or under a path on disk. A link counts as no file.
@@ -137,55 +143,28 @@ async function folderOf(uri: string): Promise<string | undefined> {
 	return folders.find((folder) => holds(folder.uri))?.uri;
 }
 
-// Gives a workspace the settings the client resolved for its root. A file that cannot be used counts as none named.
-async function applySettings(
-	rootUri: string,
-	workspace: SyncedWorkspace,
-	{ style, declarations, diagnostics }: Partial<AscotSettings>,
-): Promise<void> {
-	if (style !== undefined) {
-		try {
-			await workspace.setStyle(style ? (JSON.parse(await fs.promises.readFile(style, "utf-8")) as Style) : undefined);
-		} catch (error) {
-			void connection.window.showWarningMessage(`ascot cannot use the style file ${style}: ${error}`);
-			await workspace.setStyle(undefined);
-		}
-	}
-	if (declarations !== undefined) {
-		const server = await getServerSpec(rootUri);
-		// ascot asks the sources in order: the declarations, then the server.
-		const atelier = server ? [traced(new AtelierViaLS(server))] : [];
-		try {
-			const bytes: Env = declarations ? await fs.promises.readFile(declarations) : "latest";
-			await workspace.setEnv([bytes, ...atelier]);
-		} catch (error) {
-			const file = `the declaration file ${declarations}`;
-			void connection.window.showWarningMessage(`ascot cannot use ${file}: ${error}`);
-			await workspace.setEnv(["latest", ...atelier]);
-		}
-	}
-	if (diagnostics !== undefined) {
-		try {
-			await workspace.setDiagnostics([diagnostics]);
-		} catch (error) {
-			connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${error}`);
-		}
-	}
-}
+const SECTION = "intersystems.language-server.ascot";
 
-// One settings change after the other.
-let applied: Promise<void> = Promise.resolve();
-
-connection.onNotification("intersystems/ascot/settingsChange", ({ rootUri, settings }: AscotSettingsChange) => {
-	applied = applied.then(async () => {
+connection.onNotification(
+	"intersystems/ascot/settingsChange",
+	sequential("[ascot] a settings change", async ({ rootUri, settings }: AscotSettingsChange) => {
+		const { style, declarations, diagnostics } = settings;
 		const workspace = await workspaceOf(rootUri);
 		if (workspace) {
-			await applySettings(rootUri, workspace, settings);
+			if (style !== undefined) {
+				await workspace.setStyle(style);
+			}
+			if (declarations !== undefined) {
+				await workspace.setEnv(declarations);
+			}
+			if (diagnostics !== undefined) {
+				await workspace.setDiagnostics(diagnostics);
+			}
 			connection.languages.diagnostics.refresh();
 			connection.languages.inlayHint.refresh();
 		}
-	});
-});
+	}),
+);
 connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
 	tracing = on;
 });
@@ -197,8 +176,8 @@ connection.onNotification("intersystems/ascot/trace", (on: boolean) => {
  * None also where ascot could not start.
  */
 export const workspaceOf = (() => {
-	const roots = new Map<string, Promise<SyncedWorkspace | undefined>>();
-	return async (uri: string): Promise<SyncedWorkspace | undefined> => {
+	const roots = new Map<string, Promise<WorkspaceViaLS | undefined>>();
+	return async (uri: string): Promise<WorkspaceViaLS | undefined> => {
 		const folder = await folderOf(uri);
 		// A document outside every folder is its own root.
 		const root = folder ?? uri;
@@ -207,30 +186,75 @@ export const workspaceOf = (() => {
 			workspace = (async () => {
 				try {
 					const ascot = traced(await createWorkspace());
-					const sync = async (uri: string): Promise<string[]> => {
-						const text = documents.get(uri)?.getText();
-						if (text !== undefined) {
-							return ascot.open(uri, text);
-						} else if (uri === root && (await folderOf(root)) !== root) {
-							// The root is gone: its document was closed, or its folder left the window.
-							// ascot's package lets go of a workspace once its checks are done; then it is collected.
-							roots.delete(root);
-							return [];
-						} else {
-							const texts = await sourceTexts(uri);
-							// `open` replaces a document: close only where nothing is at the uri itself any more.
-							const stale = texts.has(uri) ? [] : await ascot.close(uri);
-							for (const [source, text] of texts) {
-								stale.push(...(await ascot.open(source, text)));
+					// A file setting names a file in the root's folder on disk; a root without one has none.
+					const fileOf = (name: string) =>
+						folder && name && root.startsWith("file:") ? path.resolve(URI.parse(root).fsPath, name) : undefined;
+					// The methods here shadow ascot's; the rest are ascot's own.
+					const workspace: WorkspaceViaLS = Object.assign(Object.create(ascot), {
+						open: undefined,
+						close: undefined,
+						async sync(uri: string): Promise<string[]> {
+							const text = documents.get(uri)?.getText();
+							if (text !== undefined) {
+								return ascot.open(uri, text);
+							} else if (uri === root && (await folderOf(root)) !== root) {
+								// The root is gone: its document was closed, or its folder left the window.
+								// ascot's package lets go of a workspace once its checks are done; then it is collected.
+								roots.delete(root);
+								return [];
+							} else {
+								const texts = await sourceTexts(uri);
+								// `open` replaces a document: close only where nothing is at the uri itself any more.
+								const stale = texts.has(uri) ? [] : await ascot.close(uri);
+								for (const [source, text] of texts) {
+									stale.push(...(await ascot.open(source, text)));
+								}
+								return stale;
 							}
-							return stale;
-						}
-					};
-					const workspace = new Proxy(ascot as unknown as SyncedWorkspace, {
-						get: (target, prop, receiver) => (prop === "sync" ? sync : Reflect.get(target, prop, receiver)),
+						},
+						async setStyle(name: string): Promise<void> {
+							const file = fileOf(name);
+							try {
+								await ascot.setStyle(
+									file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined,
+								);
+							} catch (error) {
+								void connection.window.showWarningMessage(`ascot cannot use the style file ${file}: ${error}`);
+								await ascot.setStyle(undefined);
+							}
+						},
+						async setEnv(name: string): Promise<void> {
+							const file = fileOf(name);
+							const server = await getServerSpec(root);
+							// ascot asks the sources in order: the declarations, then the server.
+							const atelier = server ? [traced(new AtelierViaLS(server))] : [];
+							try {
+								const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
+								await ascot.setEnv([declarations, ...atelier]);
+							} catch (error) {
+								void connection.window.showWarningMessage(`ascot cannot use the declaration file ${file}: ${error}`);
+								await ascot.setEnv(["latest", ...atelier]);
+							}
+						},
+						async setDiagnostics(filter: string): Promise<void> {
+							try {
+								await ascot.setDiagnostics([filter]);
+							} catch (error) {
+								connection.console.error(`[ascot] the diagnostics filter of ${root}: ${error}`);
+							}
+						},
+					} satisfies Pick<WorkspaceViaLS, "sync" | "setStyle" | "setEnv" | "setDiagnostics"> & {
+						open: undefined;
+						close: undefined;
 					});
-					await applySettings(root, workspace, await connection.sendRequest("intersystems/ascot/settings", root));
-					await sync(root);
+					// What settings.json holds: any JSON value.
+					const settings: Record<string, unknown> =
+						(await connection.workspace.getConfiguration({ scopeUri: root, section: SECTION })) ?? {};
+					const text = (value: unknown) => (typeof value === "string" ? value : "");
+					await workspace.setStyle(text(settings.style));
+					await workspace.setEnv(text(settings.declarations));
+					await workspace.setDiagnostics(text(settings.diagnostics));
+					await workspace.sync(root);
 					return workspace;
 				} catch (error) {
 					connection.console.error(`[ascot] unavailable for ${root}: ${error}`);

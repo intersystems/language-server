@@ -3524,3 +3524,22 @@ export async function showInternalForServer(server?: ServerSpec): Promise<boolea
 	showInternalCache.set(key, result);
 	return result;
 }
+
+/**
+ * `task`, except that its calls never overlap: each runs after the one before it has ended.
+ * A call that fails is logged as a failure of `what` and does not keep the next from running.
+ */
+export function sequential<Args extends unknown[]>(
+	what: string,
+	task: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+	let last = Promise.resolve();
+	return (...args) =>
+		(last = last.then(async () => {
+			try {
+				await task(...args);
+			} catch (error) {
+				connection.console.error(`${what}: ${error}`);
+			}
+		}));
+}
