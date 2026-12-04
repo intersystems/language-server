@@ -93,38 +93,38 @@ function traced<T extends object>(target: T): T {
 export type WorkspaceViaLS = Omit<Workspace, "open" | "close" | "setStyle" | "setEnv" | "setDiagnostics"> & {
 	/** Brings a document or folder up to date; replaces `open` and `close`. */
 	sync(uri: string): Promise<string[]>;
-	/** `file` is the value of `intersystems.language-server.ascot.style`. */
-	setStyle(file: string): Promise<void>;
-	/** `file` is the value of `intersystems.language-server.ascot.declarations`. */
-	setEnv(file: string): Promise<void>;
+	/** `fileName` is the value of `intersystems.language-server.ascot.style`. */
+	setStyle(fileName: string): Promise<void>;
+	/** `fileName` is the value of `intersystems.language-server.ascot.declarations`. */
+	setEnv(fileName: string): Promise<void>;
 	/** `filter` is the value of `intersystems.language-server.ascot.diagnostics`. */
 	setDiagnostics(filter: string): Promise<void>;
 };
 
-// The class, routine and include files at or under a path on disk. A link counts as no file.
-async function sourceFiles(fsPath: string): Promise<string[]> {
+// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
+async function sourcePaths(fsPath: string): Promise<string[]> {
 	const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
 	// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
 	if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
 		const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
 		const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
-		const files = stat?.isFile()
+		const filePaths = stat?.isFile()
 			? [fsPath]
 			: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-		return files.filter((file) => /\.(cls|mac|int|inc)$/i.test(file));
+		return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
 	} else {
 		return [];
 	}
 }
 
-/** The text of every class, routine and include file at or under a uri: the disk's, and the editor's where it has one open. */
+/** By uri, the text of every class, routine and include file at or under a uri: the disk's, and the editor's where it has one open. */
 async function sourceTexts(uri: string): Promise<Map<string, string>> {
 	const { scheme, fsPath } = URI.parse(uri);
 	const texts = new Map<string, string>();
-	for (const file of scheme === "file" ? await sourceFiles(fsPath) : []) {
-		const text = await fs.promises.readFile(file, "utf-8").catch(() => undefined);
+	for (const sourcePath of scheme === "file" ? await sourcePaths(fsPath) : []) {
+		const text = await fs.promises.readFile(sourcePath, "utf-8").catch(() => undefined);
 		if (text !== undefined) {
-			texts.set(URI.file(file).toString(), text);
+			texts.set(URI.file(sourcePath).toString(), text);
 		}
 	}
 	// After the reads: the editor's text wins, also for a file opened meanwhile.
@@ -136,27 +136,28 @@ async function sourceTexts(uri: string): Promise<Map<string, string>> {
 	return texts;
 }
 
-/** The workspace folder that is, or holds, a uri. */
-async function folderOf(uri: string): Promise<string | undefined> {
+/** The uri of the workspace folder that is, or holds, a uri. */
+async function folderUriOf(uri: string): Promise<string | undefined> {
 	const folders = (await connection.workspace.getWorkspaceFolders()) ?? [];
-	const holds = (folder: string) => uri === folder || uri.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+	const holds = (folderUri: string) =>
+		uri === folderUri || uri.startsWith(folderUri.endsWith("/") ? folderUri : `${folderUri}/`);
 	return folders.find((folder) => holds(folder.uri))?.uri;
 }
 
 /**
  * Makes ascot's workspace for a root, adapted, with the root's settings and its files; none if ascot cannot start.
  * The methods here shadow ascot's, the rest are ascot's own.
- * `directory` is the root's folder on disk, where it has one: a file setting names a file in it.
- * `forget` takes the workspace out of the table of roots.
+ * `folderPath` is the root's path on disk where the root is a folder there: a file setting names a file in it.
+ * `removeRoot` takes the root out of `workspaceOf`'s table.
  */
-async function workspaceViaLS(
-	root: string,
-	directory: string | undefined,
-	forget: () => void,
+async function createWorkspaceViaLS(
+	rootUri: string,
+	folderPath: string | undefined,
+	removeRoot: () => void,
 ): Promise<WorkspaceViaLS | undefined> {
 	try {
 		const ascot = traced(await createWorkspace());
-		const fileOf = (name: string) => (directory && name ? path.resolve(directory, name) : undefined);
+		const filePathOf = (fileName: string) => (folderPath && fileName ? path.resolve(folderPath, fileName) : undefined);
 		const workspace: WorkspaceViaLS = Object.assign(Object.create(ascot), {
 			open: undefined,
 			close: undefined,
@@ -164,40 +165,42 @@ async function workspaceViaLS(
 				const text = documents.get(uri)?.getText();
 				if (text !== undefined) {
 					return ascot.open(uri, text);
-				} else if (uri === root && (await folderOf(root)) !== root) {
+				} else if (uri === rootUri && (await folderUriOf(rootUri)) !== rootUri) {
 					// The root is gone: its document was closed, or its folder left the window.
 					// ascot's package lets go of a workspace once its checks are done; then it is collected.
-					forget();
+					removeRoot();
 					return [];
 				} else {
 					const texts = await sourceTexts(uri);
 					// `open` replaces a document: close only where nothing is at the uri itself any more.
 					const stale = texts.has(uri) ? [] : await ascot.close(uri);
-					for (const [source, text] of texts) {
-						stale.push(...(await ascot.open(source, text)));
+					for (const [sourceUri, text] of texts) {
+						stale.push(...(await ascot.open(sourceUri, text)));
 					}
 					return stale;
 				}
 			},
-			async setStyle(name: string): Promise<void> {
-				const file = fileOf(name);
+			async setStyle(fileName: string): Promise<void> {
+				const filePath = filePathOf(fileName);
 				try {
-					await ascot.setStyle(file ? (JSON.parse(await fs.promises.readFile(file, "utf-8")) as Style) : undefined);
+					await ascot.setStyle(
+						filePath ? (JSON.parse(await fs.promises.readFile(filePath, "utf-8")) as Style) : undefined,
+					);
 				} catch (error) {
-					void connection.window.showWarningMessage(`ascot cannot use the style file ${file}: ${error}`);
+					void connection.window.showWarningMessage(`ascot cannot use the style file ${filePath}: ${error}`);
 					await ascot.setStyle(undefined);
 				}
 			},
-			async setEnv(name: string): Promise<void> {
-				const file = fileOf(name);
-				const server = await getServerSpec(root);
+			async setEnv(fileName: string): Promise<void> {
+				const filePath = filePathOf(fileName);
+				const server = await getServerSpec(rootUri);
 				// ascot asks the sources in order: the declarations, then the server.
 				const atelier = server ? [traced(new AtelierViaLS(server))] : [];
 				try {
-					const declarations: Env = file ? await fs.promises.readFile(file) : "latest";
+					const declarations: Env = filePath ? await fs.promises.readFile(filePath) : "latest";
 					await ascot.setEnv([declarations, ...atelier]);
 				} catch (error) {
-					void connection.window.showWarningMessage(`ascot cannot use the declaration file ${file}: ${error}`);
+					void connection.window.showWarningMessage(`ascot cannot use the declaration file ${filePath}: ${error}`);
 					await ascot.setEnv(["latest", ...atelier]);
 				}
 			},
@@ -205,25 +208,25 @@ async function workspaceViaLS(
 				try {
 					await ascot.setDiagnostics([filter]);
 				} catch (error) {
-					connection.console.error(`[ascot] the diagnostics filter of ${root}: ${error}`);
+					connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${error}`);
 				}
 			},
 		} satisfies Pick<WorkspaceViaLS, "sync" | "setStyle" | "setEnv" | "setDiagnostics"> & {
 			open: undefined;
 			close: undefined;
 		});
-		// What settings.json holds: any JSON value.
+		// settings.json may hold any JSON value where a text is expected.
 		const section = "intersystems.language-server.ascot";
 		const settings: Record<string, unknown> =
-			(await connection.workspace.getConfiguration({ scopeUri: root, section })) ?? {};
-		const text = (value: unknown) => (typeof value === "string" ? value : "");
-		await workspace.setStyle(text(settings.style));
-		await workspace.setEnv(text(settings.declarations));
-		await workspace.setDiagnostics(text(settings.diagnostics));
-		await workspace.sync(root);
+			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section })) ?? {};
+		const asText = (value: unknown) => (typeof value === "string" ? value : "");
+		await workspace.setStyle(asText(settings.style));
+		await workspace.setEnv(asText(settings.declarations));
+		await workspace.setDiagnostics(asText(settings.diagnostics));
+		await workspace.sync(rootUri);
 		return workspace;
 	} catch (error) {
-		connection.console.error(`[ascot] unavailable for ${root}: ${error}`);
+		connection.console.error(`[ascot] unavailable for ${rootUri}: ${error}`);
 		return undefined;
 	}
 }
@@ -231,19 +234,19 @@ async function workspaceViaLS(
 /**
  * The ascot workspace of a document or folder; none where ascot has no workspace for it.
  * There is one per root: a workspace folder, or a document outside every folder that the editor has open.
- * It is made when first asked for; `sync` forgets one whose document closed or whose folder left the window.
+ * It is made when first asked for; `sync` removes one whose document closed or whose folder left the window.
  */
 export const workspaceOf = (() => {
 	const roots = new Map<string, Promise<WorkspaceViaLS | undefined>>();
 	return async (uri: string): Promise<WorkspaceViaLS | undefined> => {
-		const folder = await folderOf(uri);
+		const folderUri = await folderUriOf(uri);
 		// A document outside every folder is its own root.
-		const root = folder ?? uri;
-		let workspace = roots.get(root);
-		if (!workspace && (folder || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri)))) {
-			const directory = folder?.startsWith("file:") ? URI.parse(folder).fsPath : undefined;
-			workspace = workspaceViaLS(root, directory, () => roots.delete(root));
-			roots.set(root, workspace);
+		const rootUri = folderUri ?? uri;
+		let workspace = roots.get(rootUri);
+		if (!workspace && (folderUri || (documents.get(uri) && /^(file|untitled):.*\.(cls|mac|int|inc)$/i.test(uri)))) {
+			const folderPath = folderUri?.startsWith("file:") ? URI.parse(folderUri).fsPath : undefined;
+			workspace = createWorkspaceViaLS(rootUri, folderPath, () => roots.delete(rootUri));
+			roots.set(rootUri, workspace);
 		}
 		return workspace;
 	};

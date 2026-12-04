@@ -25,7 +25,7 @@ import {
 	selectParameterType,
 	setSelection,
 } from "./commands";
-import { ascotSettingsChanges } from "./ascotSettings";
+import { ASCOT_SECTION, ascotSettingsChanges } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
 import type { ClientNotifications, ServerSpec, ProtocolMethods } from "../../common/out/types";
@@ -180,7 +180,7 @@ export async function activate(context: ExtensionContext) {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
 		// A root's sources are its declarations and then its server: with a new server it gets them again.
-		for (const change of ascotSettingsChanges((key) => key === "declarations")) {
+		for (const change of ascotSettingsChanges((name) => name === "declarations")) {
 			client.sendNotification("intersystems/ascot/settingsChange", change);
 		}
 	});
@@ -278,20 +278,20 @@ export async function activate(context: ExtensionContext) {
 	}
 	await Promise.allSettled(headPromises);
 
-	const ASCOT_TRACE = "intersystems.language-server.trace.ascot";
+	const ASCOT_TRACE_SETTING = "intersystems.language-server.trace.ascot";
 	const sendAscotTrace = () =>
-		client.sendNotification("intersystems/ascot/trace", workspace.getConfiguration().get(ASCOT_TRACE) === "on");
+		client.sendNotification("intersystems/ascot/trace", workspace.getConfiguration().get(ASCOT_TRACE_SETTING) === "on");
 	const textDecoder = new TextDecoder();
 	context.subscriptions.push(
 		// Register custom request handlers
 		workspace.onDidChangeConfiguration((event) => {
-			const changes = ascotSettingsChanges((key, root) =>
-				event.affectsConfiguration(`intersystems.language-server.ascot.${key}`, root),
+			const changes = ascotSettingsChanges((name, rootUri) =>
+				event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri),
 			);
 			for (const change of changes) {
 				client.sendNotification("intersystems/ascot/settingsChange", change);
 			}
-			if (event.affectsConfiguration(ASCOT_TRACE)) {
+			if (event.affectsConfiguration(ASCOT_TRACE_SETTING)) {
 				sendAscotTrace();
 			}
 		}),
