@@ -98,8 +98,8 @@ function traced<T extends object>(target: T): T {
 	});
 }
 
-/** ascot's workspace adapted to the language server */
-export type WorkspaceViaLS = Omit<Workspace, "open" | "close" | "setStyle" | "setEnv" | "setDiagnostics"> & {
+/** What the language server's adaptation puts in place of ascot's own methods. */
+type ViaLS = {
 	/** Brings a document or folder up to date; replaces `open` and `close`. */
 	sync(uri: string): Promise<string[]>;
 	/** `fileName` is the value of `intersystems.language-server.ascot.style`. */
@@ -110,47 +110,12 @@ export type WorkspaceViaLS = Omit<Workspace, "open" | "close" | "setStyle" | "se
 	setDiagnostics(filter: string): Promise<void>;
 };
 
-// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
-async function sourcePaths(fsPath: string): Promise<string[]> {
-	const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
-	// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
-	if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
-		const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
-		const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
-		const filePaths = stat?.isFile()
-			? [fsPath]
-			: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
-		return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
-	} else {
-		return [];
-	}
-}
+/** ascot's workspace adapted to the language server */
+export type WorkspaceViaLS = Omit<Workspace, keyof ViaLS | "open" | "close"> & ViaLS;
 
-/** By uri, the text of every class, routine and include file at or under a uri: the disk's, and the editor's where it has one open. */
-async function sourceTexts(uri: string): Promise<Map<string, string>> {
-	const { scheme, fsPath } = URI.parse(uri);
-	const texts = new Map<string, string>();
-	for (const sourcePath of scheme === "file" ? await sourcePaths(fsPath) : []) {
-		const text = await fs.promises.readFile(sourcePath, "utf-8").catch(() => undefined);
-		if (text !== undefined) {
-			texts.set(URI.file(sourcePath).toString(), text);
-		}
-	}
-	// After the reads: the editor's text wins, also for a file opened meanwhile.
-	for (const doc of documents.all()) {
-		if (doc.uri === uri || doc.uri.startsWith(`${uri}/`)) {
-			texts.set(doc.uri, doc.getText());
-		}
-	}
-	return texts;
-}
-
-/** The uri of the workspace folder that is, or holds, a uri. */
+/** The uri of the workspace folder that is, or holds, a uri, as VS Code resolves it. */
 async function folderUriOf(uri: string): Promise<string | undefined> {
-	const folders = (await connection.workspace.getWorkspaceFolders()) ?? [];
-	const holds = (folderUri: string) =>
-		uri === folderUri || uri.startsWith(folderUri.endsWith("/") ? folderUri : `${folderUri}/`);
-	return folders.find((folder) => holds(folder.uri))?.uri;
+	return (await connection.sendRequest("intersystems/uri/workspaceFolder", uri)) ?? undefined;
 }
 
 /**
@@ -164,6 +129,47 @@ async function createWorkspaceViaLS(
 	folderPath: string | undefined,
 	removeRoot: () => void,
 ): Promise<WorkspaceViaLS | undefined> {
+	/** A document's text: the editor's where it has the document open, else the disk's; none where neither has it. */
+	async function textOf(uri: string): Promise<string | undefined> {
+		const { scheme, fsPath } = URI.parse(uri);
+		const onDisk =
+			documents.get(uri) || scheme !== "file"
+				? undefined
+				: await fs.promises.readFile(fsPath, "utf-8").catch(() => undefined);
+		// After the read: the editor's text wins, also for a document opened meanwhile.
+		return documents.get(uri)?.getText() ?? onDisk;
+	}
+
+	/** The documents at or under a uri: the class, routine and include files on disk, and what the editor has open. */
+	async function documentUrisUnder(uri: string): Promise<string[]> {
+		// The paths of the class, routine and include files at or under a path on disk. A link counts as no file.
+		async function sourcePaths(fsPath: string): Promise<string[]> {
+			const listed = await fs.promises.readdir(path.dirname(fsPath)).catch(() => []);
+			// By the name its directory lists: a volume blind to case finds a renamed file under its old name too.
+			if (listed.some((name) => name.normalize() === path.basename(fsPath).normalize())) {
+				const stat = await fs.promises.lstat(fsPath).catch(() => undefined);
+				const under = await fs.promises.readdir(fsPath, { recursive: true, withFileTypes: true }).catch(() => []);
+				const filePaths = stat?.isFile()
+					? [fsPath]
+					: under.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+				return filePaths.filter((filePath) => /\.(cls|mac|int|inc)$/i.test(filePath));
+			} else {
+				return [];
+			}
+		}
+
+		if (documents.get(uri)) {
+			// A document the editor has open: nothing is under it, and the disk need not be asked.
+			return [uri];
+		} else {
+			const { scheme, fsPath } = URI.parse(uri);
+			const onDisk =
+				scheme === "file" ? (await sourcePaths(fsPath)).map((sourcePath) => URI.file(sourcePath).toString()) : [];
+			const inEditor = documents.keys().filter((docUri) => docUri.startsWith(`${uri}/`));
+			return [...new Set([...onDisk, ...inEditor])];
+		}
+	}
+
 	try {
 		const ascot = traced(await createWorkspace());
 		const filePathOf = (fileName: string) => (folderPath && fileName ? path.resolve(folderPath, fileName) : undefined);
@@ -171,20 +177,20 @@ async function createWorkspaceViaLS(
 			open: undefined,
 			close: undefined,
 			async sync(uri: string): Promise<string[]> {
-				const text = documents.get(uri)?.getText();
-				if (text !== undefined) {
-					return ascot.open(uri, text);
-				} else if (uri === rootUri && (await folderUriOf(rootUri)) !== rootUri) {
+				if (uri === rootUri && !documents.get(uri) && (await folderUriOf(uri)) !== uri) {
 					// The root is gone: its document was closed, or its folder left the window.
 					// ascot's package lets go of a workspace once its checks are done; then it is collected.
 					removeRoot();
 					return [];
 				} else {
-					const texts = await sourceTexts(uri);
+					const documentUris = await documentUrisUnder(uri);
 					// `open` replaces a document: close only where nothing is at the uri itself any more.
-					const stale = texts.has(uri) ? [] : await ascot.close(uri);
-					for (const [sourceUri, text] of texts) {
-						stale.push(...(await ascot.open(sourceUri, text)));
+					const stale = documentUris.includes(uri) ? [] : await ascot.close(uri);
+					for (const documentUri of documentUris) {
+						const text = await textOf(documentUri);
+						if (text !== undefined) {
+							stale.push(...(await ascot.open(documentUri, text)));
+						}
 					}
 					return stale;
 				}
@@ -220,10 +226,7 @@ async function createWorkspaceViaLS(
 					connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${error}`);
 				}
 			},
-		} satisfies Pick<WorkspaceViaLS, "sync" | "setStyle" | "setEnv" | "setDiagnostics"> & {
-			open: undefined;
-			close: undefined;
-		});
+		} satisfies ViaLS & { open: undefined; close: undefined });
 		// settings.json may hold any JSON value where a text is expected.
 		const section = "intersystems.language-server.ascot";
 		const settings: Record<string, unknown> =
@@ -242,8 +245,6 @@ async function createWorkspaceViaLS(
 
 /**
  * The ascot workspace of a document or folder; none where ascot has no workspace for it.
- * There is one per root: a workspace folder, or a document outside every folder that the editor has open.
- * It is made when first asked for; `sync` removes one whose document closed or whose folder left the window.
  */
 export const workspaceOf = (() => {
 	const roots = new Map<string, Promise<WorkspaceViaLS | undefined>>();

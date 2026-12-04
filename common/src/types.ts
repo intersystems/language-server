@@ -57,6 +57,7 @@ export interface ProtocolMethods {
 	"intersystems/server/resolveFromUri": (_: string) => Promise<ServerSpec | undefined>;
 	"intersystems/uri/localToVirtual": (_: string) => string;
 	"intersystems/uri/forDocument": (_: string) => string | null;
+	"intersystems/uri/workspaceFolder": (uri: string) => string | null;
 	"intersystems/uri/forTypeHierarchyClasses": (_: string[]) => string[];
 	"intersystems/server/makeRESTRequest": (_: MakeRESTRequestParams) => Promise<MakeRESTRequestResult | undefined>;
 	"intersystems/uri/getText": (_: GetTextParams) => Promise<string[]>;

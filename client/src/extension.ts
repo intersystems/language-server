@@ -303,6 +303,10 @@ export async function activate(context: ExtensionContext) {
 			const newuri: Uri = objectScriptApi.serverDocumentUriForUri(Uri.parse(uri));
 			return newuri.toString();
 		}),
+		client.onRequest(
+			"intersystems/uri/workspaceFolder",
+			(uri) => workspace.getWorkspaceFolder(Uri.parse(uri))?.uri.toString() ?? null,
+		),
 		client.onRequest("intersystems/uri/forDocument", (document) => {
 			if (lte(objectScriptExt.packageJSON.version, "1.0.10")) {
 				// If the active version of vscode-objectscript doesn't expose
