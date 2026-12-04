@@ -1,6 +1,6 @@
 import { Uri, workspace } from "vscode";
 
-import type { AscotSettingChange } from "../../common/out/types";
+import type { AscotChange } from "../../common/out/types";
 
 export const ASCOT_SECTION = "intersystems.language-server.ascot";
 export const ASCOT_SETTING_NAMES = ["style", "declarations", "diagnostics"] as const;
@@ -13,7 +13,7 @@ export function ascotRootUris(): Uri[] {
 }
 
 /** One ascot setting of one root as it is now, for the server. */
-export function ascotSetting(rootUri: Uri, name: AscotSettingChange["name"]): AscotSettingChange {
+export function ascotSetting(rootUri: Uri, name: (typeof ASCOT_SETTING_NAMES)[number]): AscotChange {
 	const value: unknown = workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name);
 	// settings.json may hold any JSON value where a text is expected.
 	return { rootUri: rootUri.toString(), name, value: typeof value === "string" ? value : "" };

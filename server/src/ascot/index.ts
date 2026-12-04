@@ -103,8 +103,10 @@ type ViaLS = {
 	sync(uri: string): Promise<string[]>;
 	/** `fileName` is the value of `intersystems.language-server.ascot.style`. */
 	setStyle(fileName: string): Promise<void>;
-	/** `fileName` is the value of `intersystems.language-server.ascot.declarations`. */
-	setEnv(fileName: string): Promise<void>;
+	/** `fileName` is the value of `intersystems.language-server.ascot.declarations`. With `setServer`, replaces `setEnv`. */
+	setDeclarations(fileName: string): Promise<void>;
+	/** Takes the root's server connection as it is now. */
+	setServer(): Promise<void>;
 	/** `filter` is the value of `intersystems.language-server.ascot.diagnostics`. */
 	setDiagnostics(filter: string): Promise<void>;
 };
@@ -172,6 +174,20 @@ async function createWorkspaceViaLS(
 	try {
 		const ascot = traced(await createWorkspace());
 		const filePathOf = (fileName: string) => (folderPath && fileName ? path.resolve(folderPath, fileName) : undefined);
+		// ascot's environment is the declarations and then the server, set together: each is kept for when the other changes.
+		let declarationsName = "";
+		let server: ServerSpec | undefined;
+		const setEnv = async () => {
+			const filePath = filePathOf(declarationsName);
+			// ascot asks the sources in order: the declarations, then the server.
+			const withServer = (declarations: Env) => [declarations, ...(server ? [traced(new AtelierViaLS(server))] : [])];
+			try {
+				await ascot.setEnv(withServer(filePath ? await fs.promises.readFile(filePath) : "latest"));
+			} catch (error) {
+				void connection.window.showWarningMessage(`ascot cannot use the declaration file ${filePath}: ${error}`);
+				await ascot.setEnv(withServer("latest"));
+			}
+		};
 		const workspace: WorkspaceViaLS = Object.assign(Object.create(ascot), {
 			open: undefined,
 			close: undefined,
@@ -205,18 +221,13 @@ async function createWorkspaceViaLS(
 					await ascot.setStyle(undefined);
 				}
 			},
-			async setEnv(fileName: string): Promise<void> {
-				const filePath = filePathOf(fileName);
-				const server = await getServerSpec(rootUri);
-				// ascot asks the sources in order: the declarations, then the server.
-				const atelier = server ? [traced(new AtelierViaLS(server))] : [];
-				try {
-					const declarations: Env = filePath ? await fs.promises.readFile(filePath) : "latest";
-					await ascot.setEnv([declarations, ...atelier]);
-				} catch (error) {
-					void connection.window.showWarningMessage(`ascot cannot use the declaration file ${filePath}: ${error}`);
-					await ascot.setEnv(["latest", ...atelier]);
-				}
+			async setDeclarations(fileName: string): Promise<void> {
+				declarationsName = fileName;
+				await setEnv();
+			},
+			async setServer(): Promise<void> {
+				server = await getServerSpec(rootUri);
+				await setEnv();
 			},
 			async setDiagnostics(filter: string): Promise<void> {
 				try {
@@ -232,7 +243,9 @@ async function createWorkspaceViaLS(
 			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section })) ?? {};
 		const asText = (value: unknown) => (typeof value === "string" ? value : "");
 		await workspace.setStyle(asText(settings.style));
-		await workspace.setEnv(asText(settings.declarations));
+		// Both before the first environment.
+		server = await getServerSpec(rootUri);
+		await workspace.setDeclarations(asText(settings.declarations));
 		await workspace.setDiagnostics(asText(settings.diagnostics));
 		await workspace.sync(rootUri);
 		return workspace;
@@ -262,16 +275,18 @@ export const workspaceOf = (() => {
 })();
 
 connection.onNotification(
-	"intersystems/ascot/settingChange",
-	sequential("[ascot] a setting change", async ({ rootUri, name, value }) => {
-		const workspace = await workspaceOf(rootUri);
+	"intersystems/ascot/change",
+	sequential("[ascot] a change", async (change) => {
+		const workspace = await workspaceOf(change.rootUri);
 		if (workspace) {
-			if (name === "style") {
-				await workspace.setStyle(value);
-			} else if (name === "declarations") {
-				await workspace.setEnv(value);
+			if (change.name === "style") {
+				await workspace.setStyle(change.value);
+			} else if (change.name === "declarations") {
+				await workspace.setDeclarations(change.value);
+			} else if (change.name === "diagnostics") {
+				await workspace.setDiagnostics(change.value);
 			} else {
-				await workspace.setDiagnostics(value);
+				await workspace.setServer();
 			}
 			connection.languages.diagnostics.refresh();
 			connection.languages.inlayHint.refresh();

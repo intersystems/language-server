@@ -179,9 +179,8 @@ export async function activate(context: ExtensionContext) {
 	objectScriptApi.onDidChangeConnection()(() => {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
-		// A root's sources are its declarations and then its server: with a new server it gets them again.
 		for (const rootUri of ascotRootUris()) {
-			client.sendNotification("intersystems/ascot/settingChange", ascotSetting(rootUri, "declarations"));
+			client.sendNotification("intersystems/ascot/change", { rootUri: rootUri.toString(), name: "server" });
 		}
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
@@ -288,7 +287,7 @@ export async function activate(context: ExtensionContext) {
 			for (const rootUri of ascotRootUris()) {
 				for (const name of ASCOT_SETTING_NAMES) {
 					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
-						client.sendNotification("intersystems/ascot/settingChange", ascotSetting(rootUri, name));
+						client.sendNotification("intersystems/ascot/change", ascotSetting(rootUri, name));
 					}
 				}
 			}

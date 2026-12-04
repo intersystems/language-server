@@ -39,16 +39,19 @@ export interface GetTextParams {
 }
 
 /**
- * One ascot setting of one root has a new value. `rootUri` is the uri of a workspace folder, or of a document open
- * outside every folder; `value` is `intersystems.language-server.ascot.<name>` as written, "" where none.
+ * Something ascot depends on has changed for one root. `rootUri` is the uri of a workspace folder, or of a document
+ * open outside every folder. A setting comes with its `value`: `intersystems.language-server.ascot.<name>` as
+ * written, "" where none. `server` is the root's server connection: the server asks for the new one itself.
  */
-export type AscotSettingChange = { rootUri: string; name: "style" | "declarations" | "diagnostics"; value: string };
+export type AscotChange =
+	| { rootUri: string; name: "style" | "declarations" | "diagnostics"; value: string }
+	| { rootUri: string; name: "server" };
 
 /** What the client tells the server: each notification from its parameter to no answer. */
 export interface ClientNotifications {
 	"intersystems/server/connectionChange": () => void;
 	"intersystems/server/passwordChange": (serverName: string) => void;
-	"intersystems/ascot/settingChange": (change: AscotSettingChange) => void;
+	"intersystems/ascot/change": (change: AscotChange) => void;
 	"intersystems/ascot/trace": (on: boolean) => void;
 }
 
