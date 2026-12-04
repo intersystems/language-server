@@ -28,7 +28,7 @@ import {
 import { ascotSettingsChanges } from "./ascotSettings";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
-import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
+import type { ClientNotifications, ServerSpec, ProtocolMethods } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
 import { BasicAuthorization } from "@intersystems-community/intersystems-servermanager";
 
@@ -37,7 +37,11 @@ export let client: {
 		method: K,
 		handler: (params: Parameters<ProtocolMethods[K]>[0]) => ReturnType<ProtocolMethods[K]>,
 	): Disposable;
-} & Omit<LanguageClient, "onRequest">;
+	sendNotification<K extends keyof ClientNotifications>(
+		method: K,
+		...params: ClientNotifications[K] extends undefined ? [] : [ClientNotifications[K]]
+	): Promise<void>;
+} & Omit<LanguageClient, "onRequest" | "sendNotification">;
 
 /**
  * Cache for cookies from REST requests to InterSystems servers.

@@ -1,6 +1,12 @@
-import { Connection, createConnection, SemanticTokensBuilder, TextDocuments } from "vscode-languageserver/node";
+import {
+	Connection,
+	createConnection,
+	Disposable,
+	SemanticTokensBuilder,
+	TextDocuments,
+} from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { compressedline, LanguageServerConfiguration, ProtocolMethods, ServerSpec } from "./types";
+import { ClientNotifications, compressedline, LanguageServerConfiguration, ProtocolMethods, ServerSpec } from "./types";
 
 /**
  * TextDocument URI's mapped to the tokenized representation of the document.
@@ -10,7 +16,11 @@ export const parsedDocuments: Map<string, compressedline[] | undefined> = new Ma
 /**
  * Node IPC connection between the server and client.
  */
-export const connection: Omit<Connection, "sendRequest"> & {
+export const connection: Omit<Connection, "sendRequest" | "onNotification"> & {
+	onNotification<K extends keyof ClientNotifications>(
+		method: K,
+		handler: (params: ClientNotifications[K]) => void | Promise<void>,
+	): Disposable;
 	sendRequest<K extends keyof ProtocolMethods>(
 		method: K,
 		params: Parameters<ProtocolMethods[K]>[0],
