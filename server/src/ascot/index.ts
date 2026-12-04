@@ -33,8 +33,16 @@ class AtelierViaLS extends Atelier {
 	}
 
 	async getDoc(name: string, version: string | undefined): Promise<Doc> {
-		const headers = version ? { "if-none-match": version } : undefined;
-		const resp = await makeRESTRequest("GET", 1, `/doc/${name}`, this.server, undefined, undefined, undefined, headers);
+		const resp = await makeRESTRequest(
+			"GET",
+			1,
+			`/doc/${name}`,
+			this.server,
+			undefined,
+			undefined,
+			undefined,
+			version ? { "if-none-match": version } : undefined,
+		);
 		const { content, ts } = resp?.data?.result ?? {};
 		if (resp?.status === 304 || (version && ts === version)) {
 			return { tag: "unchanged" };
@@ -54,13 +62,14 @@ class AtelierViaLS extends Atelier {
 	}
 }
 
+// One flag for the window: tracing is a per-window setting, not one per workspace.
 let tracing = false;
-const trace = (line: string): void => {
-	if (tracing) {
-		connection.console.log(`[ascot] ${line}`);
-	}
-};
 function traced<T extends object>(target: T): T {
+	const trace = (line: string): void => {
+		if (tracing) {
+			connection.console.log(`[ascot] ${line}`);
+		}
+	};
 	return new Proxy(target, {
 		get(target, prop, receiver) {
 			const value = Reflect.get(target, prop, receiver);
@@ -89,7 +98,7 @@ function traced<T extends object>(target: T): T {
 	});
 }
 
-/** ascot's workspace adapted to the language server: what to open, and what a setting means, are found here. */
+/** ascot's workspace adapted to the language server */
 export type WorkspaceViaLS = Omit<Workspace, "open" | "close" | "setStyle" | "setEnv" | "setDiagnostics"> & {
 	/** Brings a document or folder up to date; replaces `open` and `close`. */
 	sync(uri: string): Promise<string[]>;
