@@ -1,11 +1,4 @@
-import {
-	Atelier,
-	createWorkspace,
-	type Doc,
-	type Env,
-	type Style,
-	type Workspace,
-} from "@intersystems-community/ascot";
+import { Atelier, createWorkspace, type Doc, type Style, type Workspace } from "@intersystems-community/ascot";
 import { connection, documents } from "../utils/variables";
 import { getServerSpec, makeRESTRequest, sequential } from "../utils/functions";
 import { ServerSpec } from "../utils/types";
