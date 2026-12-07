@@ -115,7 +115,7 @@
           "scope": "resource",
           "type": "string",
           "default": "",
-          "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) of a workspace folder (e.g., `.ascot/style.json`). Style diagnostics and Format Document follow this file, and the extension's other formatting settings are ignored by `ascot`."
+          "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) used for style diagnostics and formatting (e.g., `.ascot/style.json`). If set, this extension's other formatting settings are ignored."
         },
         "intersystems.language-server.ascot.typeAnnotation": {
           "scope": "resource",
