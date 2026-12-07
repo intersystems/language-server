@@ -117,6 +117,16 @@
           "default": "",
           "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) of a workspace folder (e.g., `.ascot/style.json`). Style diagnostics and Format Document follow this file, and the extension's other formatting settings are ignored by `ascot`."
         },
+        "intersystems.language-server.ascot.typeAnnotation": {
+          "scope": "resource",
+          "type": "string",
+          "enum": [
+            "as",
+            "colon"
+          ],
+          "default": "as",
+          "markdownDescription": "How `ascot` writes the type in an inlay hint: `Set x As %Integer = ..Count()` or `Set x: %Integer = ..Count()`."
+        },
         "intersystems.language-server.formatting.commands.case": {
           "scope": "resource",
           "type": "string",

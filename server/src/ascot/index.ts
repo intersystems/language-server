@@ -103,6 +103,8 @@ type ViaLS = {
 	setServer(): Promise<void>;
 	/** `filter` is the value of `intersystems.language-server.ascot.diagnostics`. */
 	setDiagnostics(filter: string): Promise<void>;
+	/** `typeAnnotation` is the value of `intersystems.language-server.ascot.typeAnnotation`. */
+	setInlayHints(typeAnnotation: string): Promise<void>;
 };
 
 /** ascot's workspace adapted to the language server */
@@ -185,6 +187,14 @@ async function createWorkspaceViaLS(
 					connection.console.error(`[ascot] the diagnostics filter of ${rootUri}: ${error}`);
 				}
 			},
+			async setInlayHints(typeAnnotation: string): Promise<void> {
+				type Options = Parameters<Workspace["setInlayHints"]>[0];
+				try {
+					await ascot.setInlayHints({ typeAnnotation: (typeAnnotation || "as") as Options["typeAnnotation"] });
+				} catch (error) {
+					connection.console.error(`[ascot] the type annotation of ${rootUri}: ${error}`);
+				}
+			},
 		} satisfies ViaLS & { open: undefined; close: undefined });
 		const settings: Record<string, unknown> =
 			(await connection.workspace.getConfiguration({ scopeUri: rootUri, section: ASCOT_SECTION })) ?? {};
@@ -192,6 +202,7 @@ async function createWorkspaceViaLS(
 		await workspace.setServer();
 		await workspace.setDeclarations(String(settings.declarations ?? ""));
 		await workspace.setDiagnostics(String(settings.diagnostics ?? ""));
+		await workspace.setInlayHints(String(settings.typeAnnotation ?? ""));
 		await workspace.sync(rootUri);
 		return workspace;
 	} catch (error) {
@@ -271,6 +282,9 @@ connection.onNotification(
 			}
 			if (change.diagnostics !== undefined) {
 				await workspace.setDiagnostics(change.diagnostics);
+			}
+			if (change.typeAnnotation !== undefined) {
+				await workspace.setInlayHints(change.typeAnnotation);
 			}
 			if (change.server !== undefined) {
 				await workspace.setServer();
