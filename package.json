@@ -103,7 +103,7 @@
           "scope": "resource",
           "type": "string",
           "default": "",
-          "markdownDescription": "Which `ascot` diagnostics a workspace folder reports, in the syntax of `ascot analyze -d` (e.g., `off:A6826`, `off:warning`, or `off:all on:error`)."
+          "markdownDescription": "Controls the diagnostics reported by `ascot`. Uses [the same syntax](https://github.com/intersystems-community/ascot#diagnostics-filter) as `ascot analyze -d` (e.g., `off:A6826`, `off:warning`, or `off:all on:error`)."
         },
         "intersystems.language-server.ascot.declarations": {
           "scope": "resource",
@@ -116,16 +116,6 @@
           "type": "string",
           "default": "",
           "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) used for style diagnostics and formatting (e.g., `.ascot/style.json`). If set, this extension's other formatting settings are ignored."
-        },
-        "intersystems.language-server.ascot.typeAnnotation": {
-          "scope": "resource",
-          "type": "string",
-          "enum": [
-            "as",
-            "colon"
-          ],
-          "default": "as",
-          "markdownDescription": "How `ascot` writes the type in an inlay hint: `Set x As %Integer = ..Count()` or `Set x: %Integer = ..Count()`."
         },
         "intersystems.language-server.formatting.commands.case": {
           "scope": "resource",
@@ -1835,7 +1825,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.15.33",
+    "@types/node": "^24.19.4",
     "@types/turndown": "^5.0.6",
     "@vscode/vsce": "^4.0.0",
     "eslint": "^10.12.0",

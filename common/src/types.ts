@@ -40,7 +40,7 @@ export interface GetTextParams {
 
 /** The section of ascot's settings, and the settings in it that are given to a root. */
 export const ASCOT_SECTION = "intersystems.language-server.ascot";
-export const ASCOT_SETTING_NAMES = ["style", "declarations", "diagnostics", "typeAnnotation"] as const;
+export const ASCOT_SETTING_NAMES = ["style", "declarations", "diagnostics"] as const;
 
 /** What has changed for one root of ascot's: each field that is present. */
 export interface AscotChange {
@@ -50,7 +50,6 @@ export interface AscotChange {
 	style?: string;
 	declarations?: string;
 	diagnostics?: string;
-	typeAnnotation?: string;
 	// The ascot side reads the latest server state itself, so it only needs to know that a change happened.
 	server?: null;
 }
