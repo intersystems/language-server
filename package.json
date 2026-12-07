@@ -136,7 +136,7 @@
             "word"
           ],
           "default": "word",
-          "markdownDescription": "Controls the case that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
+          "markdownDescription": "Controls the case that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder with `#intersystems.language-server.ascot.style#` set."
         },
         "intersystems.language-server.formatting.commands.length": {
           "scope": "resource",
