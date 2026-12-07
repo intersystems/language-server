@@ -152,13 +152,13 @@ async function createWorkspaceViaLS(
 					removeRoot();
 					return [];
 				} else {
-					const texts = await documentTextsUnder(uri);
 					// `open` replaces a document: close only where nothing is at the uri itself any more.
-					const stale = texts.has(uri) ? [] : await ascot.close(uri);
-					for (const [documentUri, text] of texts) {
+					let stale: string[] | undefined;
+					for await (const [documentUri, text] of documentTextsUnder(uri)) {
+						stale ??= documentUri === uri ? [] : await ascot.close(uri);
 						stale.push(...(await ascot.open(documentUri, text)));
 					}
-					return stale;
+					return stale ?? (await ascot.close(uri));
 				}
 			},
 			async setStyle(fileName: string): Promise<void> {
@@ -212,15 +212,14 @@ async function createWorkspaceViaLS(
 }
 
 /**
- * By uri, the text of each document at or under a uri: the class, routine and include files on disk, and what the
- * editor has open, whose text wins.
+ * Each document at or under a uri with its text, read only when asked for: the class, routine and include files on
+ * disk, then what the editor has open, whose text so wins. A document at the uri itself is the only one.
  */
-async function documentTextsUnder(uri: string): Promise<Map<string, string>> {
-	const texts = new Map<string, string>();
+async function* documentTextsUnder(uri: string): AsyncGenerator<[string, string]> {
 	const document = documents.get(uri);
 	if (document) {
 		// A document the editor has open: nothing is under it, and the disk need not be asked.
-		texts.set(uri, document.getText());
+		yield [uri, document.getText()];
 	} else {
 		const { scheme, fsPath } = URI.parse(uri);
 		const listed = scheme === "file" ? await fs.promises.readdir(path.dirname(fsPath)).catch(() => []) : [];
@@ -237,17 +236,16 @@ async function documentTextsUnder(uri: string): Promise<Map<string, string>> {
 					? await fs.promises.readFile(filePath, "utf-8").catch(() => undefined)
 					: undefined;
 				if (text !== undefined) {
-					texts.set(URI.file(filePath).toString(), text);
+					yield [URI.file(filePath).toString(), text];
 				}
 			}
 		}
 		for (const open of documents.all()) {
 			if (open.uri.startsWith(`${uri}/`)) {
-				texts.set(open.uri, open.getText());
+				yield [open.uri, open.getText()];
 			}
 		}
 	}
-	return texts;
 }
 
 /**
