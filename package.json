@@ -4,7 +4,7 @@
   "description": "A language server for InterSystems ObjectScript.",
   "author": "InterSystems Corporation",
   "license": "SEE LICENSE IN LICENSE.txt",
-  "version": "2.8.8-SNAPSHOT",
+  "version": "3.0.0-SNAPSHOT",
   "publisher": "intersystems",
   "repository": {
     "type": "github",
@@ -27,7 +27,7 @@
     "multi-root ready"
   ],
   "engines": {
-    "vscode": "^1.93.0"
+    "vscode": "^1.123.0"
   },
   "activationEvents": [
     "workspaceContains:**/*.cls",
@@ -89,6 +89,34 @@
           "default": "off",
           "description": "Traces the communication between VS Code and the language server."
         },
+        "intersystems.language-server.trace.ascot": {
+          "scope": "window",
+          "type": "string",
+          "enum": [
+            "off",
+            "on"
+          ],
+          "default": "off",
+          "description": "Traces the communication between the language server and ascot."
+        },
+        "intersystems.language-server.ascot.diagnostics": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Controls the diagnostics reported by `ascot`. Uses [the same syntax](https://github.com/intersystems-community/ascot#diagnostics-filter) as `ascot analyze -d` (e.g., `off:A6826`, `off:warning`, or `off:all on:error`)."
+        },
+        "intersystems.language-server.ascot.declarations": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The [`ascot` declaration file](https://github.com/intersystems-community/ascot#documents-on-iris-and-declaration-files) of a workspace folder (e.g., `.ascot/iris.ascot.decls`). External definitions are looked up in this file before reaching out to your IRIS server."
+        },
+        "intersystems.language-server.ascot.style": {
+          "scope": "resource",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "The [`ascot` style file](https://github.com/intersystems-community/ascot/blob/main/STYLE.md) used for style diagnostics and formatting (e.g., `.ascot/style.json`). If set, this extension's other formatting settings are ignored."
+        },
         "intersystems.language-server.formatting.commands.case": {
           "scope": "resource",
           "type": "string",
@@ -98,7 +126,7 @@
             "word"
           ],
           "default": "word",
-          "description": "Controls the case that ObjectScript commands will be changed to during a document formatting request."
+          "markdownDescription": "Controls the case that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder with `#intersystems.language-server.ascot.style#` set."
         },
         "intersystems.language-server.formatting.commands.length": {
           "scope": "resource",
@@ -108,7 +136,7 @@
             "long"
           ],
           "default": "long",
-          "description": "Controls the length that ObjectScript commands will be changed to during a document formatting request."
+          "markdownDescription": "Controls the length that ObjectScript commands will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.formatting.system.case": {
           "scope": "resource",
@@ -119,7 +147,7 @@
             "word"
           ],
           "default": "upper",
-          "description": "Controls the case that ObjectScript system functions and variables will be changed to during a document formatting request."
+          "markdownDescription": "Controls the case that ObjectScript system functions and variables will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.formatting.system.length": {
           "scope": "resource",
@@ -129,7 +157,7 @@
             "long"
           ],
           "default": "long",
-          "description": "Controls the length that ObjectScript system functions and variables will be changed to during a document formatting request."
+          "markdownDescription": "Controls the length that ObjectScript system functions and variables will be changed to during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.hover.commands": {
           "scope": "window",
@@ -195,7 +223,7 @@
           "scope": "resource",
           "type": "boolean",
           "default": false,
-          "description": "Controls whether short class names will be expanded to include a package during a document formatting request."
+          "markdownDescription": "Controls whether short class names will be expanded to include a package during a document formatting request. Ignored in a folder that sets `#intersystems.language-server.ascot.style#`."
         },
         "intersystems.language-server.diagnostics.zutil": {
           "scope": "resource",
@@ -1797,7 +1825,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^22.15.33",
+    "@types/node": "^24.19.4",
     "@types/turndown": "^5.0.6",
     "@vscode/vsce": "^4.0.0",
     "eslint": "^10.12.0",

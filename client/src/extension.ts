@@ -27,7 +27,8 @@ import {
 } from "./commands";
 import { makeRESTRequest } from "./makeRESTRequest";
 import { ISCEmbeddedContentProvider, requestForwardingMiddleware } from "./requestForwarding";
-import type { ServerSpec, ProtocolMethods } from "../../common/out/types";
+import { ASCOT_SECTION, ASCOT_SETTING_NAMES } from "../../common/out/types";
+import type { ClientNotifications, ServerSpec, ProtocolMethods, AscotChange } from "../../common/out/types";
 import type { Disposable } from "vscode-languageclient";
 import { BasicAuthorization } from "@intersystems-community/intersystems-servermanager";
 
@@ -36,7 +37,11 @@ export let client: {
 		method: K,
 		handler: (params: Parameters<ProtocolMethods[K]>[0]) => ReturnType<ProtocolMethods[K]>,
 	): Disposable;
-} & Omit<LanguageClient, "onRequest">;
+	sendNotification<K extends keyof ClientNotifications>(
+		method: K,
+		...params: Parameters<ClientNotifications[K]>
+	): Promise<void>;
+} & Omit<LanguageClient, "onRequest" | "sendNotification">;
 
 /**
  * Cache for cookies from REST requests to InterSystems servers.
@@ -116,6 +121,13 @@ function withCredentials(server: ServerSpec): ServerSpec {
 	return { ...server, credentials: resolvedServerSpecs.list(server)[0]?.credentials };
 }
 
+/** ascot's roots: each workspace folder, and each document open outside every folder. */
+function ascotRootUris(): Uri[] {
+	const folderUris = (workspace.workspaceFolders ?? []).map((folder) => folder.uri);
+	const outsideUris = workspace.textDocuments.map((doc) => doc.uri).filter((uri) => !workspace.getWorkspaceFolder(uri));
+	return [...folderUris, ...outsideUris];
+}
+
 export async function activate(context: ExtensionContext) {
 	// Get the main extension exported API
 	const objectScriptExt = extensions.getExtension("intersystems-community.vscode-objectscript")!;
@@ -174,6 +186,9 @@ export async function activate(context: ExtensionContext) {
 	objectScriptApi.onDidChangeConnection()(() => {
 		resolvedServerSpecs.clear();
 		client.sendNotification("intersystems/server/connectionChange");
+		for (const rootUri of ascotRootUris()) {
+			client.sendNotification("intersystems/ascot/change", { rootUri: rootUri.toString(), server: null });
+		}
 	});
 	const serverManagerExt = extensions.getExtension("intersystems-community.servermanager");
 	if (serverManagerExt !== undefined) {
@@ -269,9 +284,29 @@ export async function activate(context: ExtensionContext) {
 	}
 	await Promise.allSettled(headPromises);
 
+	const ASCOT_TRACE_SETTING = "intersystems.language-server.trace.ascot";
+	const sendAscotTrace = () =>
+		client.sendNotification("intersystems/ascot/trace", workspace.getConfiguration().get(ASCOT_TRACE_SETTING) === "on");
 	const textDecoder = new TextDecoder();
 	context.subscriptions.push(
 		// Register custom request handlers
+		workspace.onDidChangeConfiguration((event) => {
+			for (const rootUri of ascotRootUris()) {
+				let change: AscotChange | undefined;
+				for (const name of ASCOT_SETTING_NAMES) {
+					if (event.affectsConfiguration(`${ASCOT_SECTION}.${name}`, rootUri)) {
+						change ??= { rootUri: rootUri.toString() };
+						change[name] = String(workspace.getConfiguration(ASCOT_SECTION, rootUri).get(name) ?? "");
+					}
+				}
+				if (change) {
+					client.sendNotification("intersystems/ascot/change", change);
+				}
+			}
+			if (event.affectsConfiguration(ASCOT_TRACE_SETTING)) {
+				sendAscotTrace();
+			}
+		}),
 		client.onRequest("intersystems/server/resolveFromUri", async (uri) => {
 			const server = await resolveServerSpec(Uri.parse(uri));
 			return server && withoutCredentials(server);
@@ -280,6 +315,10 @@ export async function activate(context: ExtensionContext) {
 			const newuri: Uri = objectScriptApi.serverDocumentUriForUri(Uri.parse(uri));
 			return newuri.toString();
 		}),
+		client.onRequest(
+			"intersystems/uri/workspaceFolder",
+			(uri) => workspace.getWorkspaceFolder(Uri.parse(uri))?.uri.toString() ?? null,
+		),
 		client.onRequest("intersystems/uri/forDocument", (document) => {
 			if (lte(objectScriptExt.packageJSON.version, "1.0.10")) {
 				// If the active version of vscode-objectscript doesn't expose
@@ -307,10 +346,11 @@ export async function activate(context: ExtensionContext) {
 				args.data,
 				args.checksum,
 				args.params,
+				args.headers,
 			).then((respdata) => {
 				if (respdata) {
 					// Can't return the entire AxiosResponse object because it's not JSON.stringify-able due to circularity
-					return { data: respdata.data };
+					return { data: respdata.data, status: respdata.status };
 				}
 			});
 		}),
@@ -374,6 +414,7 @@ export async function activate(context: ExtensionContext) {
 
 	// Start the client. This will also launch the server
 	await client.start();
+	sendAscotTrace();
 
 	const workbenchConfig = workspace.getConfiguration("workbench");
 	if (

@@ -1206,6 +1206,7 @@ export async function getClassMemberContext(
  * @param data Optional request data. Usually passed for POST requests.
  * @param checksum Optional checksum. Only passed for SASchema requests.
  * @param params Optional URL parameters. Only passed for GET /doc/ requests.
+ * @param headers Optional request headers.
  */
 export async function makeRESTRequest(
 	method: "GET" | "POST",
@@ -1215,6 +1216,7 @@ export async function makeRESTRequest(
 	data?: any,
 	checksum?: string,
 	params?: any,
+	headers?: Record<string, string>,
 ): Promise<any | undefined> {
 	// As of version 2.0.0, REST requests are made on the client side
 	return (
@@ -1228,6 +1230,7 @@ export async function makeRESTRequest(
 				data,
 				checksum,
 				params,
+				headers,
 			})
 			.then((respdata) => respdata ?? undefined)
 	);
@@ -3520,4 +3523,23 @@ export async function showInternalForServer(server?: ServerSpec): Promise<boolea
 		.catch(() => false);
 	showInternalCache.set(key, result);
 	return result;
+}
+
+/**
+ * `task`, except that its calls never overlap: each runs after the one before it has ended.
+ * A call that fails is logged as a failure of `what` and does not keep the next from running.
+ */
+export function sequential<Args extends unknown[]>(
+	what: string,
+	task: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+	let last = Promise.resolve();
+	return (...args) =>
+		(last = last.then(async () => {
+			try {
+				await task(...args);
+			} catch (error) {
+				connection.console.error(`${what}: ${error}`);
+			}
+		}));
 }

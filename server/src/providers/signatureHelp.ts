@@ -25,6 +25,7 @@ import {
 import { SignatureHelpDocCache, SignatureHelpMacroContext } from "../utils/types";
 import { documents } from "../utils/variables";
 import * as ld from "../utils/languageDefinitions";
+import { workspaceOf } from "../ascot";
 
 /**
  * Cache of the macro context info required to do a macro expansion when the selected parameter changes.
@@ -171,9 +172,6 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 		return null;
 	}
 	const server = await getServerSpec(params.textDocument.uri);
-	if (!server) {
-		return null;
-	}
 	const settings = await getLanguageServerSettings(params.textDocument.uri);
 
 	if (params.context.triggerKind == SignatureHelpTriggerKind.Invoked) {
@@ -204,7 +202,7 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 			1
 	) {
 		if (params.context.activeSignatureHelp) {
-			params.context.activeSignatureHelp.signatures[0].documentation = signatureHelpDocumentationCache!.doc;
+			params.context.activeSignatureHelp.signatures[0].documentation = signatureHelpDocumentationCache?.doc;
 			return params.context.activeSignatureHelp;
 		} else {
 			return null;
@@ -365,6 +363,18 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 			}
 
 			// Get the method signature
+			const methodSignatureHelp = await getMethodSignatureHelpFromAscot(
+				params.textDocument.uri,
+				membercontext.baseclass,
+				member,
+				settings.signaturehelp.documentation,
+			);
+			if (methodSignatureHelp) {
+				signatureHelpStartPosition = params.position;
+				methodSignatureHelp.activeParameter = 0;
+				return methodSignatureHelp;
+			}
+
 			const querydata =
 				member == "%New"
 					? {
@@ -378,7 +388,8 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 								"SELECT FormalSpec, ReturnType, Description, Stub FROM %Dictionary.CompiledMethod WHERE Parent = ? AND Name = ?",
 							parameters: [membercontext.baseclass, unquotedname],
 						};
-			const respdata = await makeRESTRequest("POST", 1, "/action/query", server, querydata);
+			const respdata =
+				methodSignatureHelp === null ? undefined : await makeRESTRequest("POST", 1, "/action/query", server, querydata);
 			if (Array.isArray(respdata?.data?.result?.content) && respdata.data.result.content.length > 0) {
 				// We got data back
 
@@ -613,6 +624,22 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 				}
 
 				// Get the method signature
+				const methodSignatureHelp = await getMethodSignatureHelpFromAscot(
+					params.textDocument.uri,
+					membercontext.baseclass,
+					member,
+					settings.signaturehelp.documentation,
+				);
+				if (methodSignatureHelp) {
+					signatureHelpStartPosition = Position.create(sigstartln, parsed[sigstartln][sigstarttkn].p + 1);
+					methodSignatureHelp.activeParameter = determineActiveParam(
+						doc.getText(
+							Range.create(Position.create(sigstartln, parsed[sigstartln][sigstarttkn].p + 1), params.position),
+						),
+					);
+					return methodSignatureHelp;
+				}
+
 				const querydata =
 					member == "%New"
 						? {
@@ -626,7 +653,10 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 									"SELECT FormalSpec, ReturnType, Description, Stub FROM %Dictionary.CompiledMethod WHERE Parent = ? AND Name = ?",
 								parameters: [membercontext.baseclass, unquotedname],
 							};
-				const respdata = await makeRESTRequest("POST", 1, "/action/query", server, querydata);
+				const respdata =
+					methodSignatureHelp === null
+						? undefined
+						: await makeRESTRequest("POST", 1, "/action/query", server, querydata);
 				if (Array.isArray(respdata?.data?.result?.content) && respdata.data.result.content.length > 0) {
 					// We got data back
 
@@ -739,4 +769,40 @@ export async function onSignatureHelp(params: SignatureHelpParams): Promise<Sign
 		}
 	}
 	return null;
+}
+
+async function getMethodSignatureHelpFromAscot(
+	uri: string,
+	cls: string,
+	method: string,
+	showingDoc: boolean,
+): Promise<SignatureHelp | null | undefined> {
+	const workspace = await workspaceOf(uri);
+	const named = async (name: string) => (await workspace?.queryMem(cls, name))?.find((m) => m.name === name);
+	const mem = (method == "%New" && (await named("%OnNew"))) || (await named(method));
+	if (mem?.kind.tag !== "method" && mem?.kind.tag !== "class-method" && mem?.kind.tag !== "client-method") {
+		return undefined;
+	}
+	const { normal, variadic, t } = mem.kind.val;
+	// As on the server's path: no signature for a method without arguments, `%New` apart.
+	if (!normal.length && !variadic && method != "%New") {
+		return null;
+	}
+	const out = ["%New", "%Open", "%OpenId"].includes(method) ? cls : t;
+	// Spelled as the server's signatures are.
+	const spell = (arg: (typeof normal)[number], dots = "") =>
+		`${arg.mode == "output" ? "Output " : arg.mode ? "ByRef " : ""}${arg.name}${dots}${arg.t ? ` As ${arg.t}` : ""}${arg.default === undefined ? "" : ` = ${arg.default}`}`;
+	const label = `(${[...normal.map((arg) => spell(arg)), ...(variadic ? [spell(variadic, "...")] : [])].join(", ")})`;
+	const sig: SignatureInformation = {
+		label: `${label}${out ? ` As ${out}` : ""}`,
+		parameters: formalSpecToParamsArr(label),
+	};
+	if (showingDoc) {
+		signatureHelpDocumentationCache = {
+			type: "method",
+			doc: { kind: MarkupKind.Markdown, value: documaticHtmlToMarkdown(mem.doc) },
+		};
+		sig.documentation = signatureHelpDocumentationCache.doc;
+	}
+	return { signatures: [sig], activeSignature: 0 };
 }

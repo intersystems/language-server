@@ -7,7 +7,51 @@ import { client, getCookies, updateCookies } from "./extension";
 import { ServerSpec } from "../../common/out/types";
 
 /**
+ * GET /doc/ for a server document: its text, or a 304 when the server still has the version in the reader's `if-none-match`.
+ * The last answer for each document is shared by every reader for five seconds.
+ */
+const makeDocRESTRequest = (() => {
+	const map = new Map<string, Promise<AxiosResponse<any> | undefined>>();
+	return async (
+		api: number,
+		path: string,
+		server: ServerSpec,
+		params?: AxiosRequestConfig["params"],
+		// `if-none-match` is the version the reader has: the server answers 304, without the text, if it still has that one.
+		headers?: { "if-none-match"?: string },
+	) => {
+		const key = `${server.username}@${server.host}:${server.port}${server.pathPrefix}/${server.namespace}${path}?${JSON.stringify(params ?? null)}`;
+		let responseCache = map.get(key);
+		const response = responseCache && (await responseCache);
+		const version = headers?.["if-none-match"];
+		// A 200 has the text.
+		// A reader with a version takes the text, or the word that its version is still the server's.
+		// A reader without a version needs the text.
+		if (version ? response?.status === 200 || response?.headers.etag === version : response?.status === 200) {
+			return response;
+		} else {
+			// A 304 (the reader's version is current) and a 404 (no such document) are answers about the document.
+			responseCache = makeRESTRequestInternal(
+				"GET",
+				api,
+				path,
+				server,
+				undefined,
+				undefined,
+				params,
+				headers,
+				[304, 404],
+			);
+			map.set(key, responseCache);
+			setTimeout(() => map.get(key) === responseCache && map.delete(key), 5000);
+			return responseCache;
+		}
+	};
+})();
+
+/**
  * Send a REST request to an InterSystems server.
+ * A GET /doc/ request goes through `makeDocRESTRequest`, whose answer may be up to five seconds old.
  *
  * @param method The REST method.
  * @param api The version of the Atelier API required for this request.
@@ -16,6 +60,7 @@ import { ServerSpec } from "../../common/out/types";
  * @param data Optional request data. Usually passed for POST requests.
  * @param checksum Optional checksum. Only passed for SASchema requests.
  * @param params Optional URL parameters. Only passed for GET /doc/ requests.
+ * @param headers Optional request headers.
  */
 export async function makeRESTRequest(
 	method: "GET" | "POST" | "HEAD",
@@ -25,6 +70,24 @@ export async function makeRESTRequest(
 	data?: any,
 	checksum?: string,
 	params?: AxiosRequestConfig["params"],
+	headers?: Record<string, string>,
+): Promise<AxiosResponse<any> | undefined> {
+	if (method == "GET" && path.startsWith("/doc/")) {
+		return makeDocRESTRequest(api, path, server, params, headers);
+	}
+	return makeRESTRequestInternal(method, api, path, server, data, checksum, params, headers);
+}
+
+async function makeRESTRequestInternal(
+	method: "GET" | "POST" | "HEAD",
+	api: number,
+	path: string,
+	server: ServerSpec,
+	data?: any,
+	checksum?: string,
+	params?: AxiosRequestConfig["params"],
+	headers?: Record<string, string>,
+	accept?: number[],
 ): Promise<AxiosResponse<any> | undefined> {
 	if (!server?.host || !server.active) {
 		// No server connection is configured or it's inactive
@@ -172,6 +235,7 @@ export async function makeRESTRequest(
 					httpsAgent,
 					params,
 					headers: {
+						...headers,
 						Cookie: cookies.join(" "),
 					},
 					validateStatus: function (status) {
@@ -185,6 +249,9 @@ export async function makeRESTRequest(
 						method: method,
 						url: url,
 						...server.credentials,
+						...(headers && { headers: { ...headers, ...server.credentials?.headers } }),
+						// Without `validateStatus` only a 2xx is accepted here: `accept` widens it.
+						...(accept && { validateStatus: (status) => (status >= 200 && status < 300) || accept.includes(status) }),
 						withCredentials: true,
 						httpsAgent,
 						params,

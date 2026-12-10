@@ -1,4 +1,10 @@
-import { DidChangeConfigurationNotification, TextDocumentSyncKind, CodeActionKind } from "vscode-languageserver/node";
+import {
+	DidChangeConfigurationNotification,
+	DidChangeWatchedFilesNotification,
+	TextDocumentSyncKind,
+	WatchKind,
+	CodeActionKind,
+} from "vscode-languageserver/node";
 import { URI } from "vscode-uri";
 
 import { onPrepare, onSubtypes, onSupertypes } from "./providers/typeHierarchy";
@@ -27,6 +33,11 @@ import { onSignatureHelp } from "./providers/signatureHelp";
 import { onDocumentFormatting, onDocumentRangeFormatting } from "./providers/formatting";
 import { onDiagnostics } from "./providers/diagnostic";
 import { onSemanticTokens, onSemanticTokensDelta } from "./providers/semanticTokens";
+import { onReferences } from "./providers/references";
+import { onWorkspaceSymbol } from "./providers/workspaceSymbol";
+import { onInlayHint } from "./providers/inlayHint";
+import { workspaceOf } from "./ascot";
+import { sequential } from "./utils/functions";
 
 import { LanguageServerConfiguration, ServerSpec } from "./utils/types";
 import {
@@ -50,6 +61,7 @@ connection.onInitialize(() => {
 			},
 			hoverProvider: true,
 			definitionProvider: true,
+			referencesProvider: true,
 			signatureHelpProvider: {
 				triggerCharacters: ["(", ","],
 				retriggerCharacters: [","],
@@ -63,6 +75,7 @@ connection.onInitialize(() => {
 				},
 			},
 			documentSymbolProvider: true,
+			workspaceSymbolProvider: true,
 			foldingRangeProvider: true,
 			renameProvider: {
 				prepareProvider: true,
@@ -81,16 +94,56 @@ connection.onInitialize(() => {
 				interFileDependencies: false,
 				workspaceDiagnostics: false,
 			},
+			inlayHintProvider: true,
+			workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
 		},
 	};
 });
 
-connection.onInitialized(() => {
+connection.onInitialized(async () => {
 	// Register for relevant configuration changes.
 	connection.client.register(DidChangeConfigurationNotification.type, {
 		section: ["intersystems.language-server", "intersystems.servers", "objectscript.conn"],
 	});
+	connection.client.register(DidChangeWatchedFilesNotification.type, {
+		watchers: [
+			// cls/mac/int/inc, case-insensitive
+			{ globPattern: "**/*.{[cC][lL][sS],[mM][aA][cC],[iI][nN][tT],[iI][nN][cC]}", kind: WatchKind.Change },
+			{ globPattern: "**/*", kind: WatchKind.Create | WatchKind.Delete },
+		],
+	});
+	for (const folder of (await connection.workspace.getWorkspaceFolders()) ?? []) {
+		void workspaceOf(folder.uri);
+	}
+	connection.workspace.onDidChangeWorkspaceFolders(async ({ added, removed }) => {
+		for (const folder of added) {
+			void workspaceOf(folder.uri);
+		}
+		for (const folder of removed) {
+			const workspace = await workspaceOf(folder.uri);
+			await workspace?.sync(folder.uri);
+		}
+	});
 });
+
+// A file deleted in one event and created in the next must end up read.
+connection.onDidChangeWatchedFiles(
+	sequential("[ascot] a change on disk", async ({ changes }) => {
+		let stale = false;
+		for (const { uri } of changes) {
+			if (!uri.startsWith("file:")) {
+				continue;
+			}
+			const workspace = await workspaceOf(uri);
+			const affected = (await workspace?.sync(uri)) ?? [];
+			// ascot names the document itself stale every time.
+			stale ||= affected.some((doc) => doc !== uri && documents.get(doc));
+		}
+		if (stale) {
+			connection.languages.diagnostics.refresh();
+		}
+	}),
+);
 
 connection.onExit(() => {
 	process.exit();
@@ -116,12 +169,15 @@ connection.onDidChangeConfiguration(async () => {
 	connection.languages.diagnostics.refresh();
 });
 
-documents.onDidClose((e) => {
+documents.onDidClose(async (e) => {
 	parsedDocuments.delete(e.document.uri);
 	tokenBuilders.delete(e.document.uri);
 	serverSpecs.delete(e.document.uri);
 	languageServerSettings.delete(e.document.uri);
-	connection.sendDiagnostics({ uri: e.document.uri, diagnostics: [] });
+	const workspace = await workspaceOf(e.document.uri);
+	if ((await workspace?.sync(e.document.uri))?.some((uri) => documents.get(uri))) {
+		connection.languages.diagnostics.refresh();
+	}
 });
 
 // The content of a text document has changed. This event is emitted
@@ -138,6 +194,10 @@ documents.onDidChangeContent(async (change) => {
 			change.document.getText(),
 		).compressedlinearray,
 	);
+	const workspace = await workspaceOf(change.document.uri);
+	if ((await workspace?.sync(change.document.uri))?.some((uri) => uri !== change.document.uri && documents.get(uri))) {
+		connection.languages.diagnostics.refresh();
+	}
 });
 
 connection.onDocumentFormatting(onDocumentFormatting);
@@ -153,6 +213,8 @@ connection.onCompletionResolve(onCompletionResolve);
 connection.onHover(onHover);
 
 connection.onDefinition(onDefinition);
+
+connection.onReferences(onReferences);
 
 connection.languages.semanticTokens.on(onSemanticTokens);
 
@@ -187,6 +249,8 @@ connection.onNotification("intersystems/server/connectionChange", () => {
 });
 
 connection.onDocumentSymbol(onDocumentSymbol);
+
+connection.onWorkspaceSymbol(onWorkspaceSymbol);
 
 connection.onFoldingRanges(onFoldingRanges);
 
@@ -233,6 +297,8 @@ connection.onRequest("intersystems/embedded/languageAtPosition", languageAtPosit
 connection.onRequest("intersystems/embedded/isolateEmbeddedLanguage", isolateEmbeddedLanguage);
 
 connection.languages.diagnostics.on(onDiagnostics);
+
+connection.languages.inlayHint.on(onInlayHint);
 
 documents.listen(connection);
 

@@ -17,11 +17,15 @@ import {
 } from "../utils/functions";
 import { CommandDoc, StudioOpenDialogFile } from "../utils/types";
 import { documents } from "../utils/variables";
+import { workspaceOf } from "../ascot";
 import * as ld from "../utils/languageDefinitions";
 import commands from "../documentation/commands.json";
 import structuredSystemVariables from "../documentation/structuredSystemVariables.json";
 import systemFunctions from "../documentation/systemFunctions.json";
 import systemVariables from "../documentation/systemVariables.json";
+
+const compare = (a: Position, b: Position) => a.line - b.line || a.character - b.character;
+const intersects = (a: Range, b: Range) => compare(a.start, b.end) <= 0 && compare(b.start, a.end) <= 0;
 
 /**
  * Run the formatter on `range` of document `uri`.
@@ -30,6 +34,12 @@ import systemVariables from "../documentation/systemVariables.json";
  * @param range The range within `uri` to format.
  */
 async function formatText(uri: DocumentUri, range?: Range): Promise<TextEdit[] | null> {
+	const workspace = await workspaceOf(uri);
+	// None where no style is in force: the extension formats.
+	const styled = await workspace?.format(uri);
+	if (styled) {
+		return styled.filter((edit) => !range || intersects(edit.range, range));
+	}
 	const result: TextEdit[] = [];
 	const doc = documents.get(uri);
 	if (doc === undefined) {
